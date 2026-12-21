@@ -1,6 +1,6 @@
-# Tricount pour Home Assistant
+# Tricount for Home Assistant
 
-Intégration personnalisée permettant à un script ou à une automatisation Home Assistant d'ajouter une dépense à un Tricount existant.
+Custom integration for adding expenses to an existing Tricount from Home Assistant scripts and automations, and monitoring participant balances.
 
 <!-- ha-marketplace:exclude-start -->
 
@@ -8,64 +8,64 @@ Intégration personnalisée permettant à un script ou à une automatisation Hom
 
 ### HACS
 
-1. Ouvrir HACS dans Home Assistant, puis le menu **Dépôts personnalisés**.
-2. Ajouter `https://github.com/nico97118/ha-tricount` avec la catégorie **Intégration**.
-3. Sélectionner **Tricount**, télécharger la version proposée et redémarrer Home Assistant.
+1. Open HACS in Home Assistant and select **Custom repositories** from the menu.
+2. Add `https://github.com/nico97118/ha-tricount` with the **Integration** category.
+3. Select **Tricount**, download the available version, and restart Home Assistant.
 
-### Marketplace (Home Assistant 2026.11 et versions ultérieures)
+### Marketplace (Home Assistant 2026.11 and later)
 
-1. Ouvrir **Paramètres > Marketplace > Ajouter depuis un lien**.
-2. Ajouter `https://github.com/nico97118/ha-tricount` et installer **Tricount**.
-3. Redémarrer Home Assistant si demandé.
+1. Open **Settings > Marketplace > Add from link**.
+2. Add `https://github.com/nico97118/ha-tricount` and install **Tricount**.
+3. Restart Home Assistant if prompted.
 
-### Installation manuelle
+### Manual installation
 
-1. Copier le dossier `custom_components/tricount` dans le dossier `custom_components` de la configuration Home Assistant.
-2. Redémarrer Home Assistant. La dépendance Python est installée automatiquement.
+1. Copy the `custom_components/tricount` directory into your Home Assistant configuration's `custom_components` directory.
+2. Restart Home Assistant. The Python dependency is installed automatically.
 
 <!-- ha-marketplace:exclude-end -->
 
 ## Configuration
 
-1. Dans **Paramètres > Appareils et services > Ajouter une intégration**, rechercher **Tricount**.
-2. Dans l'application Tricount, ouvrir le groupe à connecter, utiliser son option de partage ou d'invitation et copier son lien (par exemple `https://tricount.com/tABC123xyz`).
-3. Coller le lien dans l'assistant Home Assistant. Celui-ci vérifie le lien et affiche le nom du groupe, sa devise et le nombre de participants.
-4. Choisir le payeur par défaut pour les actions d'ajout de dépenses. L'intégration crée les capteurs et configure automatiquement son identité d'accès à l'API.
+1. In **Settings > Devices & services > Add integration**, search for **Tricount**.
+2. In the Tricount app, open the group you want to connect, use its share or invite option, and copy its link (for example, `https://tricount.com/tABC123xyz`).
+3. Paste the link into the Home Assistant setup wizard. The wizard validates the link and displays the group name, currency, and participant count.
+4. Choose the default payer for expense actions. The integration creates the sensors and automatically sets up its API access credentials.
 
-Il est possible de répéter la configuration pour plusieurs groupes. Le lien de partage donne accès aux dépenses du groupe et doit rester confidentiel.
+Repeat the setup for each group you want to connect. The sharing link grants access to the group's expenses, so keep it confidential.
 
 ## Action `tricount.add_expense`
 
-Depuis **Outils de développement > Actions**, sélectionner **Tricount : Ajouter une dépense**. Le formulaire permet de choisir le groupe configuré, le libellé et le montant. Il génère également le YAML à utiliser dans une automatisation.
+In **Developer tools > Actions**, select **Tricount: Add expense**. The form lets you choose the configured group, description, and amount. It also generates the YAML for use in an automation.
 
 ```yaml
 action: tricount.add_expense
 data:
-  config_entry_id: ID_CONFIGURATION_TRICOUNT
-  description: Courses
+  config_entry_id: TRICOUNT_CONFIG_ENTRY_ID
+  description: Groceries
   amount: 25.50
   category: GROCERIES
 ```
 
-Le payeur par défaut est utilisé et la dépense est répartie équitablement entre les participants actifs. Le montant est exprimé dans la devise du groupe, avec deux décimales au maximum.
+The configured default payer is used, and the expense is split equally among all active participants. The amount is expressed in the group's currency, with up to two decimal places.
 
-### Catégorisation
+### Categorization
 
-Le formulaire propose les dix catégories standard de Tricount. En YAML, leurs identifiants sont `TRAVEL` (hébergement), `ENTERTAINMENT`, `GROCERIES`, `HEALTHCARE`, `INSURANCE`, `RENT_AND_UTILITIES`, `FOOD_AND_DRINK`, `SHOPPING`, `TRANSPORT` et `OTHER`.
+The form offers the ten standard Tricount categories. In YAML, their identifiers are `TRAVEL` (accommodation), `ENTERTAINMENT`, `GROCERIES`, `HEALTHCARE`, `INSURANCE`, `RENT_AND_UTILITIES`, `FOOD_AND_DRINK`, `SHOPPING`, `TRANSPORT`, and `OTHER`.
 
-Pour utiliser une catégorie personnalisée, renseigner `category_custom` avec son libellé et son emoji, par exemple `category_custom: "Électricité ⚡"`. Les champs `category` et `category_custom` sont facultatifs et mutuellement exclusifs.
+To use a custom category, set `category_custom` to its label and emoji, for example `category_custom: "Electricity ⚡"`. The `category` and `category_custom` fields are optional and mutually exclusive.
 
-### Payeur et bénéficiaires
+### Payer and beneficiaries
 
-On peut également choisir un autre payeur et limiter la dépense à certains bénéficiaires.
+You can also override the default payer and limit the expense to selected beneficiaries.
 
 ```yaml
 action: tricount.add_expense
 data:
-  config_entry_id: ID_CONFIGURATION_TRICOUNT
-  description: Recharge de la voiture
-  amount: "{{ states('sensor.cout_recharge') | float }}"
-  category_custom: "Recharge électrique ⚡"
+  config_entry_id: TRICOUNT_CONFIG_ENTRY_ID
+  description: Electric vehicle charging
+  amount: "{{ states('sensor.charging_cost') | float }}"
+  category_custom: "EV charging ⚡"
   payer: Alice
   beneficiaries:
     - Alice
@@ -73,34 +73,34 @@ data:
 response_variable: expense
 ```
 
-Les noms doivent correspondre exactement aux noms dans Tricount. En cas d'homonymes, un UUID de participant peut être utilisé. Si `response_variable` est renseigné, l'action retourne `transaction_id` et `currency`.
+Names must exactly match their names in Tricount. If participants share the same name, you can use their unique participant UUIDs. If `response_variable` is provided, the action returns `transaction_id` and `currency`.
 
-## Capteurs de solde
+## Balance sensors
 
-Par défaut, l'intégration crée automatiquement une entité `sensor` monétaire pour chaque participant connu du Tricount, y compris les groupes déjà configurés. Les capteurs sont regroupés sous le nom du Tricount dans Home Assistant et utilisent sa devise.
+By default, the integration creates a monetary `sensor` entity for every known participant in each Tricount, including previously configured groups. The sensors are grouped under the Tricount name in Home Assistant and use the group's currency.
 
-Dans **Paramètres > Appareils et services > Tricount**, ouvrir les options de l'instance concernée pour choisir les types de capteurs à maintenir (actuellement le solde de chaque participant). Les participants sont toujours détectés automatiquement. Les capteurs désélectionnés sont retirés de Home Assistant. Désélectionner tous les types de capteurs permet d'utiliser l'intégration uniquement pour ses actions.
+In **Settings > Devices & services > Tricount**, open the relevant instance's options to choose which sensor types to maintain (currently participant balances). Participants are discovered automatically. Deselecting a sensor type removes its entities from Home Assistant. You can deselect every sensor type to use the integration for its actions only.
 
-| Solde | Signification |
+| Balance | Meaning |
 | ---: | --- |
-| +25,50 EUR | Le participant doit recevoir 25,50 EUR. |
-| -25,50 EUR | Le participant doit rembourser 25,50 EUR. |
-| 0 EUR | Le participant est à l'équilibre. |
+| +25.50 EUR | The participant is owed 25.50 EUR. |
+| -25.50 EUR | The participant owes 25.50 EUR. |
+| 0 EUR | The participant is settled up. |
 
-Les balances sont calculées à partir des dépenses, des revenus et des remboursements actifs. Tous les capteurs d'un groupe sont actualisés ensemble toutes les heures, ainsi qu'après chaque ajout de dépense effectué via Home Assistant. Les nouveaux participants sont détectés automatiquement. Si le service Tricount est inaccessible, les capteurs deviennent indisponibles jusqu'à la prochaine lecture réussie.
+Balances are calculated from active expenses, income, and reimbursements. All sensors for a group are refreshed together every hour and after each expense added through Home Assistant. New participants are discovered automatically. If Tricount is unavailable, the sensors become unavailable until the next successful update.
 
 ### Action `tricount.update`
 
-L'action permet de rafraîchir immédiatement tous les capteurs du Tricount sélectionné, depuis les outils de développement, un script ou une automatisation.
+This action immediately refreshes all sensors for the selected Tricount from Developer tools, a script, or an automation.
 
 ```yaml
 action: tricount.update
 data:
-  config_entry_id: ID_CONFIGURATION_TRICOUNT
+  config_entry_id: TRICOUNT_CONFIG_ENTRY_ID
 ```
 
-## Fonctionnement
+## How it works
 
-La configuration utilise le lien partagé pour récupérer le groupe et ses participants. Home Assistant conserve une identité d'installation Tricount propre à chaque groupe. À chaque action, cette identité rejoint le groupe, actualise les participants et transmet une seule demande de création de dépense.
+The setup wizard uses the sharing link to retrieve the group and its participants. Home Assistant stores a separate Tricount installation identity for each group. When an expense is added, that identity joins the group, refreshes the participants, and sends a single expense creation request.
 
-Cette première version utilise [tricount-api 0.1.6](https://pypi.org/project/tricount-api/0.1.6/), une bibliothèque non officielle basée sur l'API interne de l'application Tricount. Le fonctionnement peut évoluer avec cette API. En cas de retour réseau ambigu, vérifier Tricount avant de relancer une action pour éviter une dépense en double.
+The integration uses [tricount-api 0.1.6](https://pypi.org/project/tricount-api/0.1.6/), an unofficial Python library based on Tricount's internal application API. Changes to that API may affect the integration. If a network failure leaves the result of an expense creation uncertain, check Tricount before retrying to avoid duplicate expenses.
