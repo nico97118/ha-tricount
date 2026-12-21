@@ -22,7 +22,9 @@ async def async_setup_entry(
     """Create balance sensors and discover participants added later."""
     coordinator = entry.runtime_data
     known_members: set[str] = set()
-    balance_enabled = SENSOR_BALANCE in entry.options.get(CONF_SENSOR_TYPES, [SENSOR_BALANCE])
+    balance_enabled = SENSOR_BALANCE in entry.options.get(
+        CONF_SENSOR_TYPES, [SENSOR_BALANCE]
+    )
 
     if not balance_enabled:
         # Remove only this instance's balance sensors when deselected.
@@ -31,8 +33,10 @@ async def async_setup_entry(
         suffix = f"_{SENSOR_BALANCE}"
         for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
             if (
-                entity.domain == "sensor" and entity.platform == DOMAIN
-                and entity.unique_id.startswith(prefix) and entity.unique_id.endswith(suffix)
+                entity.domain == "sensor"
+                and entity.platform == DOMAIN
+                and entity.unique_id.startswith(prefix)
+                and entity.unique_id.endswith(suffix)
             ):
                 registry.async_remove(entity.entity_id)
         return
@@ -44,10 +48,12 @@ async def async_setup_entry(
         new_members = coordinator.data.participants.keys() - known_members
         if new_members:
             known_members.update(new_members)
-            async_add_entities([
-                BalanceSensor(coordinator, entry, member_id)
-                for member_id in sorted(new_members)
-            ])
+            async_add_entities(
+                [
+                    BalanceSensor(coordinator, entry, member_id)
+                    for member_id in sorted(new_members)
+                ]
+            )
 
     discover_participants()
     entry.async_on_unload(coordinator.async_add_listener(discover_participants))
@@ -77,7 +83,9 @@ class BalanceSensor(CoordinatorEntity[TricountCoordinator], SensorEntity):
 
     @property
     def available(self) -> bool:
-        return super().available and self._member_id in self.coordinator.data.participants
+        return (
+            super().available and self._member_id in self.coordinator.data.participants
+        )
 
     @property
     def native_unit_of_measurement(self) -> str:

@@ -1,15 +1,15 @@
 """Share Tricount updates across all participant sensors."""
 
 import asyncio
-from datetime import timedelta
 import logging
-
-from requests.exceptions import RequestException
-from tricount import Credentials, CredentialsNotReusableError
+from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from requests.exceptions import RequestException
+
+from tricount import Credentials, CredentialsNotReusableError
 
 from .api import GroupBalances, fetch_balances
 from .const import CONF_SHARE_TOKEN, DOMAIN
@@ -44,11 +44,20 @@ class TricountCoordinator(DataUpdateCoordinator[GroupBalances]):
                 except CredentialsNotReusableError:
                     # Installations registered by earlier clients lack a device token.
                     # Register a new identity for the same shared Tricount once.
-                    self.credentials = await self.hass.async_add_executor_job(Credentials.generate)
+                    self.credentials = await self.hass.async_add_executor_job(
+                        Credentials.generate
+                    )
                     return await self.hass.async_add_executor_job(
                         fetch_balances, self.credentials, self.token
                     )
-            except (RequestException, RuntimeError, ValueError, KeyError, TypeError, ArithmeticError):
+            except (
+                RequestException,
+                RuntimeError,
+                ValueError,
+                KeyError,
+                TypeError,
+                ArithmeticError,
+            ):
                 raise UpdateFailed("Could not retrieve Tricount balances") from None
             finally:
                 self.async_persist_credentials()

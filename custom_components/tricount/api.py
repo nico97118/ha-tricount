@@ -1,17 +1,25 @@
 """Synchronous adapter for the unofficial Tricount API."""
 
+import re
 from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-import re
 from urllib.parse import urlsplit
 
 from requests.adapters import HTTPAdapter
+
 from tricount import (
-    Amount, Category, Credentials, Member, MemberStatus, TransactionStatus, TransactionType,
-    Tricount, TricountAPI,
+    Amount,
+    Category,
+    Credentials,
+    Member,
+    MemberStatus,
+    TransactionStatus,
+    TransactionType,
+    Tricount,
+    TricountAPI,
 )
 
 
@@ -50,7 +58,8 @@ def share_token(value: str) -> str:
     if "://" in value:
         url = urlsplit(value)
         if url.scheme != "https" or url.netloc.lower() not in {
-            "tricount.com", "www.tricount.com"
+            "tricount.com",
+            "www.tricount.com",
         }:
             raise ValueError("Invalid Tricount URL")
         value = url.path.rstrip("/").rsplit("/", 1)[-1]
@@ -96,7 +105,9 @@ def calculate_balances(group: Tricount) -> GroupBalances:
         owner = transaction.membership_uuid_owner
         if not owner:
             raise ValueError("Transaction has no owner")
-        balances[owner] += direction * balance_amount(transaction.amount, group.currency)
+        balances[owner] += direction * balance_amount(
+            transaction.amount, group.currency
+        )
         for allocation in transaction.allocations:
             if not allocation.membership_uuid:
                 raise ValueError("Allocation has no participant")
@@ -155,9 +166,11 @@ def add_expense(
             raise InvalidExpense("The Tricount is archived")
         members = active_members(group)
         paid_by = resolve_member(members, payer)
-        split = members if beneficiaries is None else [
-            resolve_member(members, identifier) for identifier in beneficiaries
-        ]
+        split = (
+            members
+            if beneficiaries is None
+            else [resolve_member(members, identifier) for identifier in beneficiaries]
+        )
         if not split or len({member.uuid for member in split}) != len(split):
             raise InvalidExpense("Select at least one beneficiary without duplicates")
 

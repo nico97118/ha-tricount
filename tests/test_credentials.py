@@ -17,10 +17,14 @@ class CredentialTests(IsolatedAsyncioTestCase):
         self.addCleanup(self.directory.cleanup)
         self.hass = HomeAssistant(self.directory.name)
         self.hass.config_entries = Mock()
-        self.entry = Mock(data={
-            "app_id": "old-app", "public_key_pem": "old-key", "share_token": "tTest",
-            "payer": "alice",
-        })
+        self.entry = Mock(
+            data={
+                "app_id": "old-app",
+                "public_key_pem": "old-key",
+                "share_token": "tTest",
+                "payer": "alice",
+            }
+        )
         self.coordinator = TricountCoordinator(self.hass, self.entry)
 
     async def test_device_token_is_persisted_after_authentication(self):
@@ -28,7 +32,9 @@ class CredentialTests(IsolatedAsyncioTestCase):
             credentials.device_token = "device-token"
             return GroupBalances("EUR", {})
 
-        with patch("custom_components.tricount.coordinator.fetch_balances", side_effect=fetch):
+        with patch(
+            "custom_components.tricount.coordinator.fetch_balances", side_effect=fetch
+        ):
             await self.coordinator._async_update_data()
 
         self.hass.config_entries.async_update_entry.assert_called_once_with(
@@ -39,10 +45,17 @@ class CredentialTests(IsolatedAsyncioTestCase):
         new_credentials = Credentials("new-app", "new-key", "new-token")
         balances = GroupBalances("EUR", {})
         with (
-            patch("custom_components.tricount.coordinator.Credentials.generate", return_value=new_credentials),
-            patch("custom_components.tricount.coordinator.fetch_balances", side_effect=[
-                CredentialsNotReusableError("Old credentials"), balances,
-            ]),
+            patch(
+                "custom_components.tricount.coordinator.Credentials.generate",
+                return_value=new_credentials,
+            ),
+            patch(
+                "custom_components.tricount.coordinator.fetch_balances",
+                side_effect=[
+                    CredentialsNotReusableError("Old credentials"),
+                    balances,
+                ],
+            ),
         ):
             self.assertEqual(await self.coordinator._async_update_data(), balances)
 
