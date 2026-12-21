@@ -1,5 +1,6 @@
 """Tricount group status and participant balance sensors."""
 
+import logging
 from decimal import Decimal
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
@@ -12,6 +13,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_SENSOR_TYPES, DOMAIN, SENSOR_BALANCE
 from .coordinator import TricountCoordinator
+
+_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(
@@ -32,6 +35,7 @@ async def async_setup_entry(
         registry = er.async_get(hass)
         prefix = f"{entry.entry_id}_"
         suffix = f"_{SENSOR_BALANCE}"
+        removed = 0
         for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
             if (
                 entity.domain == "sensor"
@@ -40,6 +44,12 @@ async def async_setup_entry(
                 and entity.unique_id.endswith(suffix)
             ):
                 registry.async_remove(entity.entity_id)
+                removed += 1
+        _LOGGER.debug(
+            "Balance sensors disabled for Tricount entry %s (%d removed)",
+            entry.entry_id,
+            removed,
+        )
         return
 
     @callback
@@ -48,6 +58,11 @@ async def async_setup_entry(
             return
         new_members = coordinator.data.participants.keys() - known_members
         if new_members:
+            _LOGGER.debug(
+                "Creating %d balance sensors for Tricount entry %s",
+                len(new_members),
+                entry.entry_id,
+            )
             known_members.update(new_members)
             async_add_entities(
                 [

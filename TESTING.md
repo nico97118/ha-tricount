@@ -17,9 +17,9 @@ The default pytest configuration excludes the tests marked `live`. The tests use
 | Test file | Coverage |
 | --- | --- |
 | [test_balances.py](tests/test_balances.py) | Expenses, income, reimbursements, inactive transactions, and participants with identical names. |
-| [test_credentials.py](tests/test_credentials.py) | Persistence of authentication tokens and replacement of legacy credentials. |
-| [test_entity_actions.py](tests/test_entity_actions.py) | Native Home Assistant action targeting, refresh recovery, and configurable balance sensors. |
-| [test_services.py](tests/test_services.py) | Category validation and API mapping, translated selectors, and action targets. |
+| [test_credentials.py](tests/test_credentials.py) | Persistence of authentication tokens, replacement of legacy credentials, and safe credential renewal logs. |
+| [test_entity_actions.py](tests/test_entity_actions.py) | Native Home Assistant action targeting, refresh recovery, configurable balance sensors, and sanitized diagnostic logs. |
+| [test_services.py](tests/test_services.py) | Category validation and API mapping, safe API debug logs, translated selectors, and action targets. |
 | [test_live_api.py](tests/test_live_api.py) | Real API authentication, reading, expense creation, balance verification, and deletion. |
 
 To run a specific test file, use `python -m pytest tests/test_services.py -v`, for example.

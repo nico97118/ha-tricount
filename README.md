@@ -154,7 +154,11 @@ logger:
     custom_components.tricount: debug
 ```
 
-Check **Settings > System > Logs** for integration errors. If you report a problem, include the Home Assistant version, integration version, and relevant log entries. Remove any Tricount sharing links and API credentials from the report.
+Check **Settings > System > Logs** for integration messages. The integration uses Home Assistant's standard logging system. `INFO` records setup, unload, confirmed expenses, and recovery after an outage. `WARNING` records rejected operations and credential renewal. `ERROR` records failed updates or unconfirmed expense creation. `DEBUG` adds details about configuration, authentication, synchronization, sensor discovery, and API operations.
+
+Tricount entries are identified in the logs by their internal Home Assistant configuration entry IDs. The integration's diagnostic messages exclude sharing links, authentication credentials, expense descriptions, amounts, participant names, and raw API responses.
+
+If you report a problem, include the Home Assistant version, integration version, and relevant log entries. Remove any Tricount sharing links and API credentials from the report.
 
 ## How it works
 

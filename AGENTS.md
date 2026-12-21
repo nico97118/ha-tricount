@@ -36,6 +36,8 @@ All integration code lives in `custom_components/tricount/`.
 
 Treat sharing links, share tokens, and API installation credentials as confidential. Keep them out of source, logs, test fixtures, and public reports.
 
+Use module-level Python loggers (`logging.getLogger(__name__)`) under the integration's Home Assistant logging namespace. Use debug for technical detail, info for successful lifecycle events and writes, warning for rejected operations or credential renewal, and error for failed operations. Let the data update coordinator log the first refresh failure and recovery. Use `describe_api_error` for safe API error details. Avoid logging raw exceptions, API payloads, and personal or financial data.
+
 ## Development and validation
 
 - Write code, comments, documentation, and commit messages in English. Maintain the English and French interface translations together, with English as the fallback language.

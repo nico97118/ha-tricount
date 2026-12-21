@@ -1,6 +1,7 @@
 """Regression tests for expense category validation and translated selectors."""
 
 import json
+import logging
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -58,7 +59,8 @@ def test_empty_category_is_rejected(expense, value):
         (None, None, None),
     ],
 )
-def test_expense_routes_category_to_api(monkeypatch, value, standard, custom):
+def test_expense_routes_category_to_api(monkeypatch, value, standard, custom, caplog):
+    caplog.set_level(logging.DEBUG, logger="custom_components.tricount.api")
     member = Member(1, "alice", "Alice")
     group = Tricount(
         id=1,
@@ -79,7 +81,7 @@ def test_expense_routes_category_to_api(monkeypatch, value, standard, custom):
     api.add_expense(
         Credentials("app", "key", "device-token"),
         "tTest",
-        "Expense",
+        "Private expense description",
         Decimal("1.00"),
         "alice",
         None,
@@ -90,6 +92,14 @@ def test_expense_routes_category_to_api(monkeypatch, value, standard, custom):
     call = client.create_transaction_custom_split.call_args.kwargs
     assert call["category"] is standard
     assert call["category_custom"] == custom
+    assert "Submitting Tricount expense (beneficiaries: 1" in caplog.text
+    assert "Tricount API confirmed expense creation" in caplog.text
+    assert "Private expense description" not in caplog.text
+    assert "tTest" not in caplog.text
+    assert "device-token" not in caplog.text
+    assert "Alice" not in caplog.text
+    if custom is not None:
+        assert custom not in caplog.text
 
 
 @pytest.mark.parametrize("language", ["en", "fr"])

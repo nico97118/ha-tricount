@@ -40,7 +40,9 @@ async def test_device_token_is_persisted_after_authentication(coordinator, monke
     )
 
 
-async def test_legacy_credentials_are_replaced_on_read(coordinator, monkeypatch):
+async def test_legacy_credentials_are_replaced_on_read(
+    coordinator, monkeypatch, caplog
+):
     new_credentials = Credentials("new-app", "new-key", "new-token")
     balances = GroupBalances("EUR", {})
     monkeypatch.setattr(Credentials, "generate", Mock(return_value=new_credentials))
@@ -51,6 +53,9 @@ async def test_legacy_credentials_are_replaced_on_read(coordinator, monkeypatch)
     )
 
     assert await coordinator._async_update_data() == balances
+    assert "are no longer reusable" in caplog.text
+    assert "Old credentials" not in caplog.text
+    assert "new-token" not in caplog.text
     entry = coordinator.entry
     coordinator.hass.config_entries.async_update_entry.assert_called_once_with(
         entry, data={**entry.data, **new_credentials.to_dict()}

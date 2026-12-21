@@ -1,5 +1,6 @@
 """Synchronous adapter for the unofficial Tricount API."""
 
+import logging
 import re
 from collections import defaultdict
 from contextlib import contextmanager
@@ -9,6 +10,7 @@ from decimal import Decimal
 from urllib.parse import urlsplit
 
 from requests.adapters import HTTPAdapter
+from requests.exceptions import RequestException
 
 from tricount import (
     Amount,
@@ -21,6 +23,18 @@ from tricount import (
     Tricount,
     TricountAPI,
 )
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def describe_api_error(error: Exception) -> str:
+    """Return diagnostic details without exception messages or request data."""
+    name = type(error).__name__
+    if isinstance(error, RequestException) and error.response is not None:
+        status = error.response.status_code
+        if isinstance(status, int):
+            return f"{name} (HTTP {status})"
+    return name
 
 
 class InvalidExpense(ValueError):
@@ -75,7 +89,9 @@ def authenticated_client(credentials: Credentials):
     client = TricountAPI(credentials)
     client.session.mount("https://", TimeoutAdapter())
     with client.session:
+        _LOGGER.debug("Authenticating Tricount API installation")
         client.authenticate()
+        _LOGGER.debug("Tricount API authentication succeeded")
         yield client
 
 
@@ -85,11 +101,14 @@ def active_members(group: Tricount) -> list[Member]:
 
 def fetch_group(token: str) -> tuple[Credentials, Tricount]:
     """Discover a group without joining it or writing any expense."""
+    _LOGGER.debug("Generating Tricount API installation identity for group discovery")
     credentials = Credentials.generate()
     with authenticated_client(credentials) as client:
+        _LOGGER.debug("Retrieving shared Tricount group")
         group = client.get_tricount(token)
     if group.is_archived or not active_members(group):
         raise InvalidExpense("The Tricount is archived or has no active participants")
+    _LOGGER.debug("Discovered Tricount group with %d participants", len(group.members))
     return credentials, group
 
 
@@ -137,7 +156,15 @@ def balance_amount(amount: Amount, currency: str) -> Decimal:
 def fetch_balances(credentials: Credentials, token: str) -> GroupBalances:
     """Read the current group balances without writing to Tricount."""
     with authenticated_client(credentials) as client:
-        return calculate_balances(client.get_tricount(token))
+        _LOGGER.debug("Retrieving Tricount transactions for balance calculation")
+        group = client.get_tricount(token)
+        balances = calculate_balances(group)
+        _LOGGER.debug(
+            "Calculated balances for %d participants from %d transactions",
+            len(balances.participants),
+            len(group.transactions),
+        )
+        return balances
 
 
 def resolve_member(members: list[Member], identifier: str) -> Member:
@@ -170,6 +197,7 @@ def add_expense(
             custom_category = category
 
     with authenticated_client(credentials) as client:
+        _LOGGER.debug("Joining shared Tricount group to create an expense")
         group = client.join_tricount(token)
         if group.is_archived:
             raise InvalidExpense("The Tricount is archived")
@@ -191,6 +219,12 @@ def add_expense(
             (member, (share + (index < remainder)) / 100)
             for index, member in enumerate(split)
         ]
+        _LOGGER.debug(
+            "Submitting Tricount expense (beneficiaries: %d, categorized: %s, custom category: %s)",
+            len(allocations),
+            category is not None,
+            custom_category is not None,
+        )
         transaction_id = client.create_transaction_custom_split(
             tricount=group,
             description=description,
@@ -201,4 +235,5 @@ def add_expense(
             category=standard_category,
             category_custom=custom_category,
         )
+        _LOGGER.debug("Tricount API confirmed expense creation")
         return {"transaction_id": transaction_id, "currency": group.currency}

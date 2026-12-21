@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING
 
@@ -15,11 +16,13 @@ from homeassistant.helpers import service
 from homeassistant.util import dt as dt_util
 from requests.exceptions import RequestException
 
-from .api import InvalidExpense, add_expense
+from .api import InvalidExpense, add_expense, describe_api_error
 from .const import CONF_PAYER, DOMAIN, SERVICE_ADD_EXPENSE, SERVICE_UPDATE
 
 if TYPE_CHECKING:
     from .sensor import TricountSensor
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def positive_amount(value) -> Decimal:
@@ -55,6 +58,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
     async def async_add_expense(entity: TricountSensor, call: ServiceCall) -> dict:
         coordinator = entity.coordinator
         entry = coordinator.entry
+        _LOGGER.debug(
+            "Requested expense creation for Tricount entry %s", entry.entry_id
+        )
         async with coordinator.lock:
             try:
                 result = await hass.async_add_executor_job(
@@ -69,18 +75,37 @@ def async_setup_services(hass: HomeAssistant) -> None:
                     call.data.get("category"),
                 )
             except InvalidExpense as err:
+                _LOGGER.warning(
+                    "Expense rejected for Tricount entry %s due to an invalid group or participant selection",
+                    entry.entry_id,
+                )
                 raise ServiceValidationError(str(err)) from None
-            except RequestException, RuntimeError, ValueError, KeyError, TypeError:
+            except (
+                RequestException,
+                RuntimeError,
+                ValueError,
+                KeyError,
+                TypeError,
+            ) as err:
+                _LOGGER.error(
+                    "Tricount entry %s did not confirm expense creation (%s). Check the group before retrying",
+                    entry.entry_id,
+                    describe_api_error(err),
+                )
                 raise HomeAssistantError(
                     "Tricount did not confirm the expense. Check the group before retrying."
                 ) from None
             finally:
                 coordinator.async_persist_credentials()
+        _LOGGER.info("Expense created for Tricount entry %s", entry.entry_id)
         await coordinator.async_refresh()
         return result
 
     async def async_update(entity: TricountSensor, call: ServiceCall) -> None:
         coordinator = entity.coordinator
+        _LOGGER.debug(
+            "Requested manual refresh for Tricount entry %s", coordinator.entry.entry_id
+        )
         await coordinator.async_refresh()
         if not coordinator.last_update_success:
             raise HomeAssistantError("Could not retrieve Tricount balances")

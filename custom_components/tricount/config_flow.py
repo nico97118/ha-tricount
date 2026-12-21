@@ -1,12 +1,20 @@
 """Configure a shared Tricount using its sharing link."""
 
+import logging
+
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 from requests.exceptions import RequestException
 
-from .api import InvalidExpense, active_members, fetch_group, share_token
+from .api import (
+    InvalidExpense,
+    active_members,
+    describe_api_error,
+    fetch_group,
+    share_token,
+)
 from .const import (
     CONF_PAYER,
     CONF_SENSOR_TYPES,
@@ -14,6 +22,8 @@ from .const import (
     DOMAIN,
     SENSOR_BALANCE,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class TricountConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -32,15 +42,29 @@ class TricountConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             try:
                 token = share_token(user_input[CONF_SHARE_TOKEN])
             except ValueError:
+                _LOGGER.debug("Rejected an invalid Tricount sharing link")
                 errors[CONF_SHARE_TOKEN] = "invalid_link"
             else:
                 try:
+                    _LOGGER.debug("Discovering Tricount group during configuration")
                     credentials, group = await self.hass.async_add_executor_job(
                         fetch_group, token
                     )
                 except InvalidExpense:
+                    _LOGGER.warning(
+                        "Cannot configure an archived or empty Tricount group"
+                    )
                     errors["base"] = "unavailable_group"
-                except RequestException, RuntimeError, ValueError, KeyError, TypeError:
+                except (
+                    RequestException,
+                    RuntimeError,
+                    ValueError,
+                    KeyError,
+                    TypeError,
+                ) as err:
+                    _LOGGER.warning(
+                        "Tricount group discovery failed (%s)", describe_api_error(err)
+                    )
                     errors["base"] = "cannot_connect"
                 else:
                     await self.async_set_unique_id(str(group.id))
@@ -48,6 +72,9 @@ class TricountConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     self._credentials = credentials
                     self._token = token
                     self._group = group
+                    _LOGGER.debug(
+                        "Tricount group discovered, awaiting default payer selection"
+                    )
                     return await self.async_step_payer()
 
         return self.async_show_form(
@@ -70,6 +97,7 @@ class TricountConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_payer(self, user_input=None):
         members = active_members(self._group)
         if user_input is not None:
+            _LOGGER.debug("Tricount configuration completed")
             return self.async_create_entry(
                 title=self._group.title,
                 data={
@@ -106,6 +134,10 @@ class TricountOptionsFlow(config_entries.OptionsFlowWithReload):
     async def async_step_init(self, user_input=None):
         options = self.config_entry.options
         if user_input is not None:
+            _LOGGER.debug(
+                "Updating sensor options for Tricount entry %s",
+                self.config_entry.entry_id,
+            )
             return self.async_create_entry(title="", data={**options, **user_input})
 
         return self.async_show_form(

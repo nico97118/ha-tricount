@@ -11,7 +11,7 @@ from requests.exceptions import RequestException
 
 from tricount import Credentials, CredentialsNotReusableError
 
-from .api import GroupBalances, fetch_balances
+from .api import GroupBalances, describe_api_error, fetch_balances
 from .const import CONF_SHARE_TOKEN, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -25,7 +25,7 @@ class TricountCoordinator(DataUpdateCoordinator[GroupBalances]):
             hass,
             _LOGGER,
             config_entry=entry,
-            name=DOMAIN,
+            name=f"{DOMAIN} [{entry.entry_id}]",
             update_interval=timedelta(hours=1),
             always_update=False,
         )
@@ -36,6 +36,9 @@ class TricountCoordinator(DataUpdateCoordinator[GroupBalances]):
 
     async def _async_update_data(self) -> GroupBalances:
         async with self.lock:
+            _LOGGER.debug(
+                "Refreshing balances for Tricount entry %s", self.entry.entry_id
+            )
             try:
                 try:
                     return await self.hass.async_add_executor_job(
@@ -44,6 +47,10 @@ class TricountCoordinator(DataUpdateCoordinator[GroupBalances]):
                 except CredentialsNotReusableError:
                     # Installations registered by earlier clients lack a device token.
                     # Register a new identity for the same shared Tricount once.
+                    _LOGGER.warning(
+                        "Credentials for Tricount entry %s are no longer reusable; registering a new installation",
+                        self.entry.entry_id,
+                    )
                     self.credentials = await self.hass.async_add_executor_job(
                         Credentials.generate
                     )
@@ -57,8 +64,11 @@ class TricountCoordinator(DataUpdateCoordinator[GroupBalances]):
                 KeyError,
                 TypeError,
                 ArithmeticError,
-            ):
-                raise UpdateFailed("Could not retrieve Tricount balances") from None
+            ) as err:
+                # The coordinator logs the first failure and subsequent recovery.
+                raise UpdateFailed(
+                    f"Could not retrieve Tricount balances ({describe_api_error(err)})"
+                ) from None
             finally:
                 self.async_persist_credentials()
 
@@ -68,3 +78,6 @@ class TricountCoordinator(DataUpdateCoordinator[GroupBalances]):
         data = {**self.entry.data, **self.credentials.to_dict()}
         if data != self.entry.data:
             self.hass.config_entries.async_update_entry(self.entry, data=data)
+            _LOGGER.debug(
+                "Persisted API credentials for Tricount entry %s", self.entry.entry_id
+            )
