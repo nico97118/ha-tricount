@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from unittest import TestCase
 
-import voluptuous as vol
+import probatio
 import yaml
 from tricount import Category
 
@@ -16,7 +16,7 @@ INTEGRATION = Path(__file__).resolve().parents[1] / "custom_components" / "trico
 class ExpenseCategoryTests(TestCase):
     def setUp(self):
         self.expense = {
-            "config_entry_id": "test-entry",
+            "entity_id": "sensor.household",
             "description": "Groceries",
             "amount": 10,
         }
@@ -44,7 +44,24 @@ class ExpenseCategoryTests(TestCase):
             self.assertEqual(set(labels), set(options))
 
     def test_standard_and_custom_categories_are_mutually_exclusive(self):
-        with self.assertRaises(vol.Invalid):
+        with self.assertRaises(probatio.Invalid):
             ADD_EXPENSE_SCHEMA(
                 {**self.expense, "category": "groceries", "category_custom": "Food"}
             )
+
+    def test_expense_requires_a_target(self):
+        with self.assertRaises(probatio.Invalid):
+            ADD_EXPENSE_SCHEMA({"description": "Groceries", "amount": 10})
+
+    def test_actions_target_group_status_sensors(self):
+        services = yaml.safe_load((INTEGRATION / "services.yaml").read_text())
+        for action in ("add_expense", "update"):
+            with self.subTest(action=action):
+                self.assertEqual(
+                    services[action]["target"]["entity"],
+                    {
+                        "integration": "tricount",
+                        "domain": "sensor",
+                        "device_class": "enum",
+                    },
+                )

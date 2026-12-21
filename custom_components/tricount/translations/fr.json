@@ -23,7 +23,7 @@
     "step": {
       "init": {
         "title": "Entités du Tricount",
-        "description": "Choisissez les types de capteurs à créer pour {title}. Les participants sont détectés automatiquement. Désélectionner un type retire les capteurs correspondants.",
+        "description": "Choisissez les capteurs facultatifs des participants pour {title}. Les participants sont détectés automatiquement. L’entité principale du Tricount est toujours créée.",
         "data": {
           "sensor_types": "Capteurs à créer"
         }
@@ -35,7 +35,6 @@
       "name": "Ajouter une dépense",
       "description": "Enregistrer une dépense dans un Tricount configuré.",
       "fields": {
-        "config_entry_id": {"name": "Tricount", "description": "Groupe dans lequel ajouter la dépense."},
         "description": {"name": "Libellé", "description": "Motif de la dépense."},
         "amount": {"name": "Montant", "description": "Montant total dans la devise du groupe."},
         "category": {"name": "Catégorie", "description": "Sélectionnez une catégorie standard de Tricount. Facultatif."},
@@ -45,15 +44,13 @@
       }
     },
     "update": {
-      "name": "Actualiser les soldes",
-      "description": "Actualiser immédiatement les capteurs de solde de tous les participants du Tricount sélectionné.",
-      "fields": {
-        "config_entry_id": {"name": "Tricount", "description": "Groupe dont les soldes seront actualisés."}
-      }
+      "name": "Actualiser le Tricount",
+      "description": "Actualiser immédiatement le Tricount sélectionné et les capteurs de solde de ses participants."
     }
   },
   "entity": {
     "sensor": {
+      "tricount_status": {"state": {"active": "Actif", "archived": "Archivé", "offline": "Hors ligne"}},
       "participant_balance": {"name": "Solde {participant}"}
     }
   },

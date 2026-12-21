@@ -1,4 +1,4 @@
-"""Monetary balance sensors for Tricount participants."""
+"""Tricount group status and participant balance sensors."""
 
 from decimal import Decimal
 
@@ -21,6 +21,7 @@ async def async_setup_entry(
 ) -> None:
     """Create balance sensors and discover participants added later."""
     coordinator = entry.runtime_data
+    async_add_entities([TricountSensor(coordinator, entry)])
     known_members: set[str] = set()
     balance_enabled = SENSOR_BALANCE in entry.options.get(
         CONF_SENSOR_TYPES, [SENSOR_BALANCE]
@@ -57,6 +58,37 @@ async def async_setup_entry(
 
     discover_participants()
     entry.async_on_unload(coordinator.async_add_listener(discover_participants))
+
+
+class TricountSensor(CoordinatorEntity[TricountCoordinator], SensorEntity):
+    """Represent the configured Tricount and provide an action target."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_has_entity_name = True
+    _attr_name = None
+    _attr_translation_key = "tricount_status"
+    _attr_options = ["active", "archived", "offline"]
+    _attr_icon = "mdi:account-group-outline"
+
+    def __init__(self, coordinator: TricountCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_group"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name=entry.title,
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    @property
+    def available(self) -> bool:
+        """Keep the group available as an action target during a failed update."""
+        return True
+
+    @property
+    def native_value(self) -> str:
+        if not self.coordinator.last_update_success:
+            return "offline"
+        return "archived" if self.coordinator.data.is_archived else "active"
 
 
 class BalanceSensor(CoordinatorEntity[TricountCoordinator], SensorEntity):

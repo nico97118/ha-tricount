@@ -41,6 +41,7 @@ class GroupBalances:
 
     currency: str
     participants: dict[str, ParticipantBalance]
+    is_archived: bool = False
 
 
 class TimeoutAdapter(HTTPAdapter):
@@ -121,6 +122,7 @@ def calculate_balances(group: Tricount) -> GroupBalances:
             member.uuid: ParticipantBalance(member.display_name, balances[member.uuid])
             for member in group.members
         },
+        is_archived=group.is_archived,
     )
 
 

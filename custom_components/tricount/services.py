@@ -1,8 +1,13 @@
 """Register the Tricount actions."""
 
+from __future__ import annotations
+
 from decimal import Decimal, InvalidOperation
+from typing import TYPE_CHECKING
 
 import voluptuous as vol
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
@@ -14,6 +19,9 @@ from tricount import Category
 
 from .api import InvalidExpense, add_expense
 from .const import CONF_PAYER, DOMAIN, SERVICE_ADD_EXPENSE, SERVICE_UPDATE
+
+if TYPE_CHECKING:
+    from .sensor import TricountSensor
 
 
 def positive_amount(value) -> Decimal:
@@ -31,9 +39,8 @@ def positive_amount(value) -> Decimal:
     raise vol.Invalid("Amount must be positive with at most two decimal places")
 
 
-ADD_EXPENSE_SCHEMA = vol.Schema(
+ADD_EXPENSE_SCHEMA = cv.make_entity_service_schema(
     {
-        vol.Required("config_entry_id"): cv.string,
         vol.Required("description"): vol.All(cv.string, str.strip, vol.Length(min=1)),
         vol.Required("amount"): positive_amount,
         vol.Optional("payer"): vol.All(cv.string, vol.Length(min=1)),
@@ -47,18 +54,14 @@ ADD_EXPENSE_SCHEMA = vol.Schema(
     }
 )
 
-UPDATE_SCHEMA = vol.Schema({vol.Required("config_entry_id"): cv.string})
-
 
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the actions independently of the configured groups."""
 
-    async def async_add_expense(call: ServiceCall) -> dict:
-        entry = service.async_get_config_entry(
-            hass, DOMAIN, call.data["config_entry_id"]
-        )
-        coordinator = entry.runtime_data
+    async def async_add_expense(entity: TricountSensor, call: ServiceCall) -> dict:
+        coordinator = entity.coordinator
+        entry = coordinator.entry
         async with coordinator.lock:
             try:
                 result = await hass.async_add_executor_job(
@@ -84,25 +87,28 @@ def async_setup_services(hass: HomeAssistant) -> None:
         await coordinator.async_refresh()
         return result
 
-    async def async_update(call: ServiceCall) -> None:
-        entry = service.async_get_config_entry(
-            hass, DOMAIN, call.data["config_entry_id"]
-        )
-        coordinator = entry.runtime_data
+    async def async_update(entity: TricountSensor, call: ServiceCall) -> None:
+        coordinator = entity.coordinator
         await coordinator.async_refresh()
         if not coordinator.last_update_success:
             raise HomeAssistantError("Could not retrieve Tricount balances")
 
-    hass.services.async_register(
+    service.async_register_platform_entity_service(
+        hass,
         DOMAIN,
         SERVICE_ADD_EXPENSE,
-        async_add_expense,
+        entity_domain=SENSOR_DOMAIN,
+        entity_device_classes=[SensorDeviceClass.ENUM],
+        func=async_add_expense,
         schema=ADD_EXPENSE_SCHEMA,
         supports_response=SupportsResponse.OPTIONAL,
     )
-    hass.services.async_register(
+    service.async_register_platform_entity_service(
+        hass,
         DOMAIN,
         SERVICE_UPDATE,
-        async_update,
-        schema=UPDATE_SCHEMA,
+        entity_domain=SENSOR_DOMAIN,
+        entity_device_classes=[SensorDeviceClass.ENUM],
+        func=async_update,
+        schema=None,
     )

@@ -19,7 +19,7 @@ Custom integration for adding expenses to an existing Tricount from Home Assista
 - Connect multiple Tricount groups using their sharing links through the setup wizard.
 - Add categorized expenses from Home Assistant actions, scripts, and automations.
 - Select the payer and beneficiaries, with equal splitting of the expense.
-- Create monetary balance sensors for every participant automatically.
+- Create a group status sensor as the action target and monetary balance sensors for each participant automatically.
 - Refresh balances hourly, after adding expenses, or on demand.
 - English and French interface translations, with English as the fallback language.
 
@@ -61,7 +61,7 @@ Repeat the setup for each group you want to connect. The sharing link grants acc
 
 Open **Settings > Devices & services > Tricount**, then open the options for the group you want to configure.
 
-- **Sensors to create** — select which sensor types to maintain. Participant balance sensors are enabled by default. Deselecting them removes the corresponding entities and leaves the expense actions available.
+- **Sensors to create** — select which optional participant sensor types to maintain. Balance sensors are enabled by default. The group status sensor is always created and remains the target for actions.
 
 Participants are discovered automatically, including members added after setup.
 
@@ -69,17 +69,18 @@ Participants are discovered automatically, including members added after setup.
 
 | Action | Description |
 | --- | --- |
-| `tricount.add_expense` | Add a categorized expense to a configured group. |
-| `tricount.update` | Immediately refresh participant balance sensors for the selected group. |
+| `tricount.add_expense` | Add a categorized expense to the selected Tricount entity. |
+| `tricount.update` | Immediately refresh the selected Tricount and its participant sensors. |
 
 ### Add an expense
 
-In **Developer tools > Actions**, select **Tricount: Add expense**. The form lets you choose the configured group, description, and amount. It also generates the YAML for use in an automation.
+In **Developer tools > Actions**, select **Tricount: Add expense**. Choose the group status sensor as the action target, then enter the description and amount. The form also generates the YAML for use in an automation. For a group named Household, the entity ID may be `sensor.household`.
 
 ```yaml
 action: tricount.add_expense
+target:
+  entity_id: sensor.household
 data:
-  config_entry_id: TRICOUNT_CONFIG_ENTRY_ID
   description: Groceries
   amount: 25.50
   category: groceries
@@ -99,8 +100,9 @@ You can also override the default payer and limit the expense to selected benefi
 
 ```yaml
 action: tricount.add_expense
+target:
+  entity_id: sensor.household
 data:
-  config_entry_id: TRICOUNT_CONFIG_ENTRY_ID
   description: Electric vehicle charging
   amount: "{{ states('sensor.charging_cost') | float }}"
   category_custom: "EV charging ⚡"
@@ -111,7 +113,7 @@ data:
 response_variable: expense
 ```
 
-Names must exactly match their names in Tricount. If participants share the same name, you can use their unique participant UUIDs. If `response_variable` is provided, the action returns `transaction_id` and `currency`.
+Names must exactly match their names in Tricount. If participants share the same name, you can use their unique participant UUIDs. If `response_variable` is provided, the response contains the transaction ID and currency for each targeted entity, for example `expense['sensor.household']['transaction_id']`.
 
 ### Refresh balances on demand
 
@@ -119,11 +121,13 @@ This action immediately refreshes all sensors for the selected Tricount from Dev
 
 ```yaml
 action: tricount.update
-data:
-  config_entry_id: TRICOUNT_CONFIG_ENTRY_ID
+target:
+  entity_id: sensor.household
 ```
 
 ## Entities and usage
+
+Each configured group always has a Tricount status sensor. Its entity name is based on the group's name and its state indicates whether the group is active, archived, or offline. Select this entity when adding an expense or refreshing the group. If multiple Tricount entities are selected, the action runs once per group. Existing automations using `config_entry_id` must be updated to target the group entity.
 
 By default, the integration creates a monetary `sensor` entity for every known participant in each Tricount, including previously configured groups. The sensors are grouped under the Tricount name in Home Assistant and use the group's currency.
 
