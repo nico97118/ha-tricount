@@ -1,0 +1,46 @@
+name: Live Tricount API
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tricount-live-api
+  cancel-in-progress: false
+
+jobs:
+  live-api:
+    name: Tricount API smoke test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Install test dependencies
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          manifest = json.loads(Path('custom_components/tricount/manifest.json').read_text())
+          minimum = json.loads(Path('hacs.json').read_text())['homeassistant']
+          subprocess.run(
+              [sys.executable, '-m', 'pip', 'install', '-r', 'requirements-dev.txt', f'homeassistant=={minimum}', *manifest['requirements']],
+              check=True,
+          )
+          PY
+      - name: Exercise the dedicated Tricount
+        env:
+          TRICOUNT_TEST_SHARE_LINK: ${{ secrets.TRICOUNT_TEST_SHARE_LINK }}
+        run: python -m pytest -m live -q --tb=no --show-capture=no

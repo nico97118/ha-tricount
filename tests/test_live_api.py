@@ -1,0 +1,127 @@
+"""Daily read, write and cleanup smoke test against the dedicated Tricount."""
+
+import os
+import re
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+from tricount import Category, TransactionStatus, TransactionType
+
+from custom_components.tricount import api
+
+GROUP_TITLE = "ha-tricount CI test"
+EXPENSE_PREFIX = "ha-tricount-ci:"
+
+
+def assert_test_group(group):
+    """Only permit mutations on the dedicated synthetic test group."""
+    assert group.title == GROUP_TITLE
+    assert group.currency == "EUR"
+    assert not group.is_archived
+    assert len(api.active_members(group)) >= 2
+
+
+@contextmanager
+def api_step(label):
+    """Report API failures without including access tokens or response bodies."""
+    try:
+        yield
+    except Exception as error:
+        response = getattr(error, "response", None)
+        status = f", HTTP {response.status_code}" if response is not None else ""
+        pytest.fail(f"{label}: {type(error).__name__}{status}", pytrace=False)
+
+
+def active_test_expenses(group, description=None):
+    return [
+        transaction
+        for transaction in group.transactions
+        if transaction.status == TransactionStatus.ACTIVE
+        and re.fullmatch(r"ha-tricount-ci:[0-9a-f]{32}", transaction.description)
+        and (description is None or transaction.description == description)
+    ]
+
+
+def remove_test_expenses(credentials, token, description=None, transaction_id=None):
+    """Remove only generated CI expenses, including leftovers from interrupted runs."""
+    with api.authenticated_client(credentials) as client:
+        group = client.join_tricount(token)
+        assert_test_group(group)
+        ids = {
+            transaction.id for transaction in active_test_expenses(group, description)
+        }
+        if transaction_id is not None:
+            assert all(
+                transaction.description == description
+                for transaction in group.transactions
+                if transaction.id == transaction_id
+            )
+            ids.add(transaction_id)
+        assert None not in ids
+        for expense_id in ids:
+            client.delete_transaction(group, expense_id)
+        assert not active_test_expenses(client.get_tricount(token), description)
+
+
+@pytest.mark.live
+def test_live_expense_cycle():
+    link = os.getenv("TRICOUNT_TEST_SHARE_LINK")
+    if not link:
+        pytest.fail("TRICOUNT_TEST_SHARE_LINK is not configured", pytrace=False)
+
+    with api_step("authenticate and read the test group"):
+        token = api.share_token(link)
+        credentials, group = api.fetch_group(token)
+        assert_test_group(group)
+        payer, beneficiary = api.active_members(group)[:2]
+
+    with api_step("clean up interrupted CI runs and read initial balances"):
+        if active_test_expenses(group):
+            remove_test_expenses(credentials, token)
+        before = api.fetch_balances(credentials, token)
+
+    description = f"{EXPENSE_PREFIX}{uuid4().hex}"
+    transaction_id = None
+    try:
+        with api_step("create a categorized expense"):
+            result = api.add_expense(
+                credentials,
+                token,
+                description,
+                Decimal("1.00"),
+                payer.uuid,
+                [payer.uuid, beneficiary.uuid],
+                datetime.now(UTC),
+                Category.OTHER,
+            )
+            returned_id = result["transaction_id"]
+            assert type(returned_id) is int and returned_id > 0
+            transaction_id = returned_id
+            assert result["currency"] == "EUR"
+
+        with api_step("read back the expense and verify balances"):
+            with api.authenticated_client(credentials) as client:
+                group = client.get_tricount(token)
+            transactions = active_test_expenses(group, description)
+            assert len(transactions) == 1
+            transaction = transactions[0]
+            assert transaction.id == transaction_id
+            assert transaction.transaction_type == TransactionType.NORMAL
+            assert transaction.membership_uuid_owner == payer.uuid
+            assert Decimal(transaction.amount.value) == Decimal("-1.00")
+            assert transaction.category == Category.OTHER.value
+
+            after = api.fetch_balances(credentials, token)
+            assert after.participants[payer.uuid].amount == (
+                before.participants[payer.uuid].amount + Decimal("0.50")
+            )
+            assert after.participants[beneficiary.uuid].amount == (
+                before.participants[beneficiary.uuid].amount - Decimal("0.50")
+            )
+    finally:
+        with api_step("delete the generated test expense and restore initial balances"):
+            remove_test_expenses(credentials, token, description, transaction_id)
+            assert api.fetch_balances(credentials, token) == before
