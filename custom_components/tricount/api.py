@@ -158,10 +158,17 @@ def add_expense(
     payer: str,
     beneficiaries: list[str] | None,
     date: datetime,
-    category: Category | None = None,
-    category_custom: str | None = None,
+    category: str | None = None,
 ) -> dict:
     """Join the configured group, resolve current members, and create one expense."""
+    standard_category = None
+    custom_category = None
+    if category is not None:
+        try:
+            standard_category = Category(category.upper())
+        except ValueError:
+            custom_category = category
+
     with authenticated_client(credentials) as client:
         group = client.join_tricount(token)
         if group.is_archived:
@@ -191,7 +198,7 @@ def add_expense(
             payer=paid_by,
             allocations=allocations,
             date=date,
-            category=category,
-            category_custom=category_custom,
+            category=standard_category,
+            category_custom=custom_category,
         )
         return {"transaction_id": transaction_id, "currency": group.currency}

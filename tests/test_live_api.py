@@ -67,7 +67,15 @@ def remove_test_expenses(credentials, token, description=None, transaction_id=No
 
 
 @pytest.mark.live
-def test_live_expense_cycle():
+@pytest.mark.parametrize(
+    ("category", "expected_category", "expected_custom"),
+    [
+        ("groceries", Category.GROCERIES.value, None),
+        ("CI electricity ⚡", Category.OTHER.value, "CI electricity ⚡"),
+        ("CI custom label", Category.OTHER.value, "CI custom label"),
+    ],
+)
+def test_live_expense_cycle(category, expected_category, expected_custom):
     link = os.getenv("TRICOUNT_TEST_SHARE_LINK")
     if not link:
         pytest.fail("TRICOUNT_TEST_SHARE_LINK is not configured", pytrace=False)
@@ -95,7 +103,7 @@ def test_live_expense_cycle():
                 payer.uuid,
                 [payer.uuid, beneficiary.uuid],
                 datetime.now(UTC),
-                Category.OTHER,
+                category,
             )
             returned_id = result["transaction_id"]
             assert type(returned_id) is int and returned_id > 0
@@ -112,7 +120,8 @@ def test_live_expense_cycle():
             assert transaction.transaction_type == TransactionType.NORMAL
             assert transaction.membership_uuid_owner == payer.uuid
             assert Decimal(transaction.amount.value) == Decimal("-1.00")
-            assert transaction.category == Category.OTHER.value
+            assert transaction.category == expected_category
+            assert transaction.category_custom == expected_custom
 
             after = api.fetch_balances(credentials, token)
             assert after.participants[payer.uuid].amount == (

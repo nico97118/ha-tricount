@@ -1,13 +1,17 @@
 """Regression tests for expense category validation and translated selectors."""
 
 import json
+from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import probatio
 import pytest
 import yaml
-from tricount import Category
+from tricount import Category, Credentials, Member, Tricount
 
+from custom_components.tricount import api
 from custom_components.tricount.services import ADD_EXPENSE_SCHEMA
 
 INTEGRATION = Path(__file__).resolve().parents[1] / "custom_components" / "tricount"
@@ -28,16 +32,75 @@ def service_definitions():
 def test_standard_categories_accept_ui_and_legacy_values(expense, category, uppercase):
     value = category.value if uppercase else category.value.lower()
     result = ADD_EXPENSE_SCHEMA({**expense, "category": value})
-    assert result["category"] is category
+    assert result["category"] == value
+
+
+@pytest.mark.parametrize("value", ["Electricity ⚡", "EV charging", "  Mixed Case  "])
+def test_custom_categories_accept_free_text(expense, value):
+    result = ADD_EXPENSE_SCHEMA({**expense, "category": value})
+    assert result["category"] == value.strip()
+
+
+@pytest.mark.parametrize("value", ["", "  "])
+def test_empty_category_is_rejected(expense, value):
+    with pytest.raises(probatio.Invalid):
+        ADD_EXPENSE_SCHEMA({**expense, "category": value})
+
+
+@pytest.mark.parametrize(
+    ("value", "standard", "custom"),
+    [
+        ("groceries", Category.GROCERIES, None),
+        ("GrOcErIeS", Category.GROCERIES, None),
+        ("OTHER", Category.OTHER, None),
+        ("Electricity ⚡", None, "Electricity ⚡"),
+        ("EV charging", None, "EV charging"),
+        (None, None, None),
+    ],
+)
+def test_expense_routes_category_to_api(monkeypatch, value, standard, custom):
+    member = Member(1, "alice", "Alice")
+    group = Tricount(
+        id=1,
+        uuid="group-1",
+        title="Household",
+        description="",
+        currency="EUR",
+        public_identifier_token="tTest",
+        members=[member],
+    )
+    client = MagicMock()
+    client.join_tricount.return_value = group
+    client.create_transaction_custom_split.return_value = 42
+    authenticated_client = MagicMock()
+    authenticated_client.return_value.__enter__.return_value = client
+    monkeypatch.setattr(api, "authenticated_client", authenticated_client)
+
+    api.add_expense(
+        Credentials("app", "key", "device-token"),
+        "tTest",
+        "Expense",
+        Decimal("1.00"),
+        "alice",
+        None,
+        datetime.now(UTC),
+        value,
+    )
+
+    call = client.create_transaction_custom_split.call_args.kwargs
+    assert call["category"] is standard
+    assert call["category_custom"] == custom
 
 
 @pytest.mark.parametrize("language", ["en", "fr"])
 def test_category_selector_matches_the_translations_and_api(
     service_definitions, language
 ):
-    options = service_definitions["add_expense"]["fields"]["category"]["selector"][
-        "select"
-    ]["options"]
+    fields = service_definitions["add_expense"]["fields"]
+    selector = fields["category"]["selector"]["select"]
+    assert selector["custom_value"] is True
+    assert "category_custom" not in fields
+    options = selector["options"]
     assert set(options) == {category.value.lower() for category in Category}
     translations = json.loads(
         (INTEGRATION / "translations" / f"{language}.json").read_text()
@@ -45,7 +108,7 @@ def test_category_selector_matches_the_translations_and_api(
     assert set(translations["selector"]["expense_category"]["options"]) == set(options)
 
 
-def test_standard_and_custom_categories_are_mutually_exclusive(expense):
+def test_removed_category_custom_field_is_rejected(expense):
     with pytest.raises(probatio.Invalid):
         ADD_EXPENSE_SCHEMA(
             {**expense, "category": "groceries", "category_custom": "Food"}

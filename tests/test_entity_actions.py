@@ -100,7 +100,7 @@ class TestEntityActions:
         response = await self.hass.services.async_call(
             "tricount",
             "add_expense",
-            {"description": "Groceries", "amount": 10},
+            {"description": "Groceries", "amount": 10, "category": "Food 🥐"},
             target={"entity_id": second},
             blocking=True,
             return_response=True,
@@ -109,6 +109,7 @@ class TestEntityActions:
         self.add_expense.assert_called_once()
         assert self.add_expense.call_args.args[1] == "tGroup2"
         assert self.add_expense.call_args.args[4] == "member-2"
+        assert self.add_expense.call_args.args[7] == "Food 🥐"
 
         with pytest.raises(HomeAssistantError):
             await self.hass.services.async_call(

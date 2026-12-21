@@ -15,8 +15,6 @@ from homeassistant.helpers import service
 from homeassistant.util import dt as dt_util
 from requests.exceptions import RequestException
 
-from tricount import Category
-
 from .api import InvalidExpense, add_expense
 from .const import CONF_PAYER, DOMAIN, SERVICE_ADD_EXPENSE, SERVICE_UPDATE
 
@@ -45,12 +43,7 @@ ADD_EXPENSE_SCHEMA = cv.make_entity_service_schema(
         vol.Required("amount"): positive_amount,
         vol.Optional("payer"): vol.All(cv.string, vol.Length(min=1)),
         vol.Optional("beneficiaries"): vol.All([cv.string], vol.Length(min=1)),
-        vol.Exclusive("category", "expense_category"): vol.All(
-            cv.string, str.upper, vol.Coerce(Category)
-        ),
-        vol.Exclusive("category_custom", "expense_category"): vol.All(
-            cv.string, str.strip, vol.Length(min=1)
-        ),
+        vol.Optional("category"): vol.All(cv.string, str.strip, vol.Length(min=1)),
     }
 )
 
@@ -74,7 +67,6 @@ def async_setup_services(hass: HomeAssistant) -> None:
                     call.data.get("beneficiaries"),
                     dt_util.now(),
                     call.data.get("category"),
-                    call.data.get("category_custom"),
                 )
             except InvalidExpense as err:
                 raise ServiceValidationError(str(err)) from None

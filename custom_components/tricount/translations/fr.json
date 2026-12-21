@@ -37,8 +37,7 @@
       "fields": {
         "description": {"name": "Libellé", "description": "Motif de la dépense."},
         "amount": {"name": "Montant", "description": "Montant total dans la devise du groupe."},
-        "category": {"name": "Catégorie", "description": "Sélectionnez une catégorie standard de Tricount. Facultatif."},
-        "category_custom": {"name": "Catégorie personnalisée", "description": "Libellé avec emoji, par exemple Électricité ⚡. Choisissez ce champ ou la catégorie standard."},
+        "category": {"name": "Catégorie", "description": "Sélectionnez une catégorie standard de Tricount ou saisissez un libellé personnalisé, par exemple Électricité ⚡. Facultatif."},
         "payer": {"name": "Payé par", "description": "Nom ou UUID du participant. Utilise le payeur configuré par défaut."},
         "beneficiaries": {"name": "Bénéficiaires", "description": "Noms ou UUID des participants. Par défaut, partage à parts égales entre tous les participants actifs."}
       }

@@ -20,6 +20,7 @@ add_expense:
       selector:
         select:
           translation_key: expense_category
+          custom_value: true
           options:
             - travel
             - entertainment
@@ -31,9 +32,6 @@ add_expense:
             - shopping
             - transport
             - other
-    category_custom:
-      selector:
-        text:
     payer:
       selector:
         text:

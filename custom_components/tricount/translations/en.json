@@ -37,8 +37,7 @@
       "fields": {
         "description": {"name": "Description", "description": "What was purchased."},
         "amount": {"name": "Amount", "description": "Total in the group's currency."},
-        "category": {"name": "Category", "description": "Choose a standard Tricount category. Optional."},
-        "category_custom": {"name": "Custom category", "description": "Custom label with emoji, e.g. Electricity ⚡. Choose either this field or the standard category."},
+        "category": {"name": "Category", "description": "Choose a standard Tricount category or enter a custom label, e.g. Electricity ⚡. Optional."},
         "payer": {"name": "Paid by", "description": "Participant name or UUID. Defaults to the configured payer."},
         "beneficiaries": {"name": "Beneficiaries", "description": "Participant names or UUIDs. Defaults to all active participants, with an equal split."}
       }
