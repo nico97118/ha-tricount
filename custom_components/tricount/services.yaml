@@ -1,0 +1,50 @@
+add_expense:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: tricount
+    description:
+      required: true
+      selector:
+        text:
+    amount:
+      required: true
+      selector:
+        number:
+          min: 0.01
+          step: 0.01
+          mode: box
+    category:
+      selector:
+        select:
+          translation_key: expense_category
+          options:
+            - TRAVEL
+            - ENTERTAINMENT
+            - GROCERIES
+            - HEALTHCARE
+            - INSURANCE
+            - RENT_AND_UTILITIES
+            - FOOD_AND_DRINK
+            - SHOPPING
+            - TRANSPORT
+            - OTHER
+    category_custom:
+      selector:
+        text:
+    payer:
+      selector:
+        text:
+    beneficiaries:
+      selector:
+        text:
+          multiple: true
+update:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: tricount

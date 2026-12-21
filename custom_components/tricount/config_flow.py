@@ -1,0 +1,111 @@
+"""Configure a shared Tricount using its sharing link."""
+
+import voluptuous as vol
+from requests.exceptions import RequestException
+from homeassistant import config_entries
+from homeassistant.core import callback
+from homeassistant.helpers import selector
+
+from .api import InvalidExpense, active_members, fetch_group, share_token
+from .const import (
+    CONF_PAYER, CONF_SENSOR_TYPES, CONF_SHARE_TOKEN,
+    DOMAIN, SENSOR_BALANCE,
+)
+
+
+class TricountConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+    """Discover the group and select its default payer."""
+
+    VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry):
+        return TricountOptionsFlow()
+
+    async def async_step_user(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            try:
+                token = share_token(user_input[CONF_SHARE_TOKEN])
+            except ValueError:
+                errors[CONF_SHARE_TOKEN] = "invalid_link"
+            else:
+                try:
+                    credentials, group = await self.hass.async_add_executor_job(
+                        fetch_group, token
+                    )
+                except InvalidExpense:
+                    errors["base"] = "unavailable_group"
+                except (RequestException, RuntimeError, ValueError, KeyError, TypeError):
+                    errors["base"] = "cannot_connect"
+                else:
+                    await self.async_set_unique_id(str(group.id))
+                    self._abort_if_unique_id_configured()
+                    self._credentials = credentials
+                    self._token = token
+                    self._group = group
+                    return await self.async_step_payer()
+
+        return self.async_show_form(
+            step_id="user",
+            data_schema=vol.Schema({
+                vol.Required(CONF_SHARE_TOKEN): selector.TextSelector(
+                    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+                )
+            }),
+            errors=errors,
+        )
+
+    async def async_step_payer(self, user_input=None):
+        members = active_members(self._group)
+        if user_input is not None:
+            return self.async_create_entry(
+                title=self._group.title,
+                data={
+                    **self._credentials.to_dict(),
+                    CONF_SHARE_TOKEN: self._token,
+                    CONF_PAYER: user_input[CONF_PAYER],
+                },
+            )
+        return self.async_show_form(
+            step_id="payer",
+            data_schema=vol.Schema({
+                vol.Required(CONF_PAYER): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=[
+                        {"value": member.uuid, "label": member.display_name}
+                        for member in members
+                    ])
+                )
+            }),
+            description_placeholders={
+                "title": self._group.title,
+                "currency": self._group.currency,
+                "participants": str(len(self._group.members)),
+            },
+        )
+
+
+class TricountOptionsFlow(config_entries.OptionsFlowWithReload):
+    """Select the sensor types exposed by a Tricount."""
+
+    async def async_step_init(self, user_input=None):
+        options = self.config_entry.options
+        if user_input is not None:
+            return self.async_create_entry(title="", data={**options, **user_input})
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema({
+                vol.Required(
+                    CONF_SENSOR_TYPES,
+                    default=options.get(CONF_SENSOR_TYPES, [SENSOR_BALANCE]),
+                ): selector.SelectSelector(selector.SelectSelectorConfig(
+                    options=[SENSOR_BALANCE],
+                    multiple=True,
+                    mode=selector.SelectSelectorMode.LIST,
+                    translation_key="sensor_types",
+                )),
+            }),
+            description_placeholders={"title": self.config_entry.title},
+        )

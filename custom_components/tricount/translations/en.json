@@ -1,0 +1,77 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect a Tricount",
+        "description": "Open the group you want to connect in the Tricount app. Use its share or invite option, copy the group link (for example https://tricount.com/tABC123xyz), and paste it below. Home Assistant will identify the group and create its API access automatically. Account credentials are unnecessary.",
+        "data": {"share_token": "Sharing link"}
+      },
+      "payer": {
+        "title": "Tricount discovered",
+        "description": "Group: {title} ({currency}), {participants} participant(s). Choose the default payer for expenses added from Home Assistant. Balance sensors for all participants will be created and updated automatically.",
+        "data": {"payer": "Paid by"}
+      }
+    },
+    "error": {
+      "invalid_link": "Invalid Tricount sharing link.",
+      "unavailable_group": "The Tricount is archived or has no active participants.",
+      "cannot_connect": "Could not connect to Tricount. Check the link and try again."
+    },
+    "abort": {"already_configured": "This Tricount is already configured."}
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Tricount entities",
+        "description": "Choose the sensor types to create for {title}. Participants are discovered automatically. Deselecting a type removes its sensors.",
+        "data": {
+          "sensor_types": "Sensors to create"
+        }
+      }
+    }
+  },
+  "services": {
+    "add_expense": {
+      "name": "Add expense",
+      "description": "Add an expense to a configured Tricount.",
+      "fields": {
+        "config_entry_id": {"name": "Tricount", "description": "Expense group to update."},
+        "description": {"name": "Description", "description": "What was purchased."},
+        "amount": {"name": "Amount", "description": "Total in the group's currency."},
+        "category": {"name": "Category", "description": "Choose a standard Tricount category. Optional."},
+        "category_custom": {"name": "Custom category", "description": "Custom label with emoji, e.g. Electricity ⚡. Choose either this field or the standard category."},
+        "payer": {"name": "Paid by", "description": "Participant name or UUID. Defaults to the configured payer."},
+        "beneficiaries": {"name": "Beneficiaries", "description": "Participant names or UUIDs. Defaults to all active participants, with an equal split."}
+      }
+    },
+    "update": {
+      "name": "Update balances",
+      "description": "Refresh all participant balance sensors for the selected Tricount immediately.",
+      "fields": {
+        "config_entry_id": {"name": "Tricount", "description": "Expense group to refresh."}
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "participant_balance": {"name": "Balance {participant}"}
+    }
+  },
+  "selector": {
+    "sensor_types": {"options": {"balance": "Participant balance"}},
+    "expense_category": {
+      "options": {
+        "TRAVEL": "Accommodation",
+        "ENTERTAINMENT": "Entertainment",
+        "GROCERIES": "Groceries",
+        "HEALTHCARE": "Healthcare",
+        "INSURANCE": "Insurance",
+        "RENT_AND_UTILITIES": "Rent and utilities",
+        "FOOD_AND_DRINK": "Food and drink",
+        "SHOPPING": "Shopping",
+        "TRANSPORT": "Transport",
+        "OTHER": "Other"
+      }
+    }
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connecter un Tricount",
+        "description": "Dans l’application Tricount, ouvrez le groupe que vous souhaitez connecter. Utilisez l’option de partage ou d’invitation, copiez le lien du groupe (par exemple https://tricount.com/tABC123xyz), puis collez-le ci-dessous. Home Assistant identifiera le groupe et créera automatiquement son accès API. Aucun identifiant de compte n’est nécessaire.",
+        "data": {"share_token": "Lien de partage"}
+      },
+      "payer": {
+        "title": "Tricount détecté",
+        "description": "Groupe : {title} ({currency}), {participants} participant(s). Choisissez le payeur utilisé par défaut pour les dépenses ajoutées depuis Home Assistant. Les capteurs de solde de tous les participants seront créés et actualisés automatiquement.",
+        "data": {"payer": "Payé par"}
+      }
+    },
+    "error": {
+      "invalid_link": "Lien de partage Tricount invalide.",
+      "unavailable_group": "Le Tricount est archivé ou ne contient aucun participant actif.",
+      "cannot_connect": "Connexion à Tricount impossible. Vérifiez le lien et réessayez."
+    },
+    "abort": {"already_configured": "Ce Tricount est déjà configuré."}
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Entités du Tricount",
+        "description": "Choisissez les types de capteurs à créer pour {title}. Les participants sont détectés automatiquement. Désélectionner un type retire les capteurs correspondants.",
+        "data": {
+          "sensor_types": "Capteurs à créer"
+        }
+      }
+    }
+  },
+  "services": {
+    "add_expense": {
+      "name": "Ajouter une dépense",
+      "description": "Enregistrer une dépense dans un Tricount configuré.",
+      "fields": {
+        "config_entry_id": {"name": "Tricount", "description": "Groupe dans lequel ajouter la dépense."},
+        "description": {"name": "Libellé", "description": "Motif de la dépense."},
+        "amount": {"name": "Montant", "description": "Montant total dans la devise du groupe."},
+        "category": {"name": "Catégorie", "description": "Sélectionnez une catégorie standard de Tricount. Facultatif."},
+        "category_custom": {"name": "Catégorie personnalisée", "description": "Libellé avec emoji, par exemple Électricité ⚡. Choisissez ce champ ou la catégorie standard."},
+        "payer": {"name": "Payé par", "description": "Nom ou UUID du participant. Utilise le payeur configuré par défaut."},
+        "beneficiaries": {"name": "Bénéficiaires", "description": "Noms ou UUID des participants. Par défaut, partage à parts égales entre tous les participants actifs."}
+      }
+    },
+    "update": {
+      "name": "Actualiser les soldes",
+      "description": "Actualiser immédiatement les capteurs de solde de tous les participants du Tricount sélectionné.",
+      "fields": {
+        "config_entry_id": {"name": "Tricount", "description": "Groupe dont les soldes seront actualisés."}
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "participant_balance": {"name": "Solde {participant}"}
+    }
+  },
+  "selector": {
+    "sensor_types": {"options": {"balance": "Solde du participant"}},
+    "expense_category": {
+      "options": {
+        "TRAVEL": "Hébergement",
+        "ENTERTAINMENT": "Loisirs",
+        "GROCERIES": "Courses alimentaires",
+        "HEALTHCARE": "Santé",
+        "INSURANCE": "Assurances",
+        "RENT_AND_UTILITIES": "Loyer et charges",
+        "FOOD_AND_DRINK": "Restauration",
+        "SHOPPING": "Shopping",
+        "TRANSPORT": "Transport",
+        "OTHER": "Autre"
+      }
+    }
+  }
+}

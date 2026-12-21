@@ -1,0 +1,12 @@
+{
+  "domain": "tricount",
+  "name": "Tricount",
+  "codeowners": ["@nico97118"],
+  "config_flow": true,
+  "documentation": "https://github.com/nico97118/ha-tricount/blob/main/README.md",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/nico97118/ha-tricount/issues",
+  "requirements": ["tricount-api==0.1.6"],
+  "version": "0.1.0"
+}
