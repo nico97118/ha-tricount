@@ -157,7 +157,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
             currency=call.data.get("currency"),
         )
         try:
-            result = await coordinator.async_add_expense(expense)
+            result = await coordinator.async_add_expense(
+                expense, device_id, call.context
+            )
         except InvalidExpense as err:
             raise expense_validation_error(err) from None
         except ExpenseWriteFailed as err:

@@ -11,6 +11,8 @@ import probatio
 import pytest
 from homeassistant import loader
 from homeassistant.bootstrap import async_load_base_functionality
+from homeassistant.components import logbook
+from homeassistant.components.logbook.processor import EventProcessor
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import (
     get_metadata,
@@ -146,6 +148,57 @@ class TestEntityActions:
         )
         await self.hass.async_block_till_done()
         return self.entity_id(number, "groceries_expenses")
+
+    @pytest.mark.parametrize("hass", [True], indirect=True)
+    async def test_confirmed_expense_activity(self, monkeypatch):
+        # Exercise Recorder and Logbook without binding an HTTP server.
+        monkeypatch.setattr(logbook.frontend, "async_register_built_in_panel", Mock())
+        monkeypatch.setattr(logbook.websocket_api, "async_setup", Mock())
+        monkeypatch.setattr(logbook.rest_api, "async_setup", Mock())
+        assert await logbook.async_setup(self.hass, {})
+        await self.hass.async_block_till_done()
+        events = []
+        self.hass.bus.async_listen("tricount_expense_added", events.append)
+        context = Context()
+        start = dt_util.utcnow() - timedelta(seconds=1)
+        await self.hass.services.async_call(
+            "tricount",
+            "add_expense",
+            {"description": "Restaurant", "amount": "48.50", "currency": "USD"},
+            target={"device_id": self.device_id(2)},
+            blocking=True,
+            context=context,
+        )
+        await self.hass.async_block_till_done()
+        recorder = get_instance(self.hass)
+        await recorder.async_block_till_done()
+        assert len(events) == 1
+        assert events[0].context.id == context.id
+        assert events[0].data == {
+            "device_id": self.device_id(2),
+            "entity_id": self.entity_id(2),
+            "group_name": "Holiday",
+            "transaction_id": 42,
+            "description": "Restaurant",
+            "amount": "48.50",
+            "currency": "USD",
+            "category": None,
+        }
+        processor = EventProcessor(
+            self.hass,
+            ("tricount_expense_added",),
+            entity_ids=[self.entity_id(2)],
+            device_ids=[self.device_id(2)],
+        )
+        entries = await recorder.async_add_executor_job(
+            processor.get_events, start, dt_util.utcnow()
+        )
+        assert any(
+            entry.get("name") == "Holiday"
+            and entry.get("message") == "Expense added: Restaurant (48.50 USD)"
+            and entry.get("entity_id") == self.entity_id(2)
+            for entry in entries
+        )
 
     async def test_actions_target_the_selected_group_only(self, caplog):
         caplog.set_level(logging.DEBUG, logger="custom_components.tricount")
@@ -381,6 +434,8 @@ class TestEntityActions:
         return started, release, completed
 
     async def test_cancelled_expense_keeps_write_owned_until_completion(self):
+        events = []
+        self.hass.bus.async_listen("tricount_expense_added", events.append)
         started, release, completed = self._block_expense_write()
         action = asyncio.create_task(
             self.hass.services.async_call(
@@ -413,6 +468,7 @@ class TestEntityActions:
         await asyncio.wait_for(refresh, 2)
         await self.hass.async_block_till_done()
         assert completed.is_set()
+        assert len(events) == 1
         assert self.entries[1].data["device_token"] == "renewed-device-token"
         self.add_expense.assert_called_once()
 
@@ -602,6 +658,8 @@ class TestEntityActions:
         )
 
     async def test_failed_expense_logs_safe_diagnostics_without_retry(self, caplog):
+        events = []
+        self.hass.bus.async_listen("tricount_expense_added", events.append)
         caplog.set_level(logging.DEBUG, logger="custom_components.tricount")
         response = Response()
         response.status_code = 403
@@ -621,6 +679,7 @@ class TestEntityActions:
         self.add_expense.assert_called_once()
         assert error.value.translation_domain == "tricount"
         assert error.value.translation_key == "expense_unconfirmed"
+        assert not events
         errors = [
             record
             for record in caplog.records

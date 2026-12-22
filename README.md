@@ -161,6 +161,21 @@ Balances are calculated from active expenses, income, and reimbursements. All se
 
 You can add these sensors to a Home Assistant dashboard or use their numeric states in templates and automations. For example, a balance sensor can trigger a notification when a participant's outstanding balance exceeds a threshold.
 
+### Expense activity
+
+Every confirmed expense created through Home Assistant appears in the Activity
+(Logbook) panel, associated with its Tricount device and group status sensor.
+The entry includes the description, amount and original expense currency.
+
+The integration also fires a `tricount_expense_added` event for automations.
+Its data contains `device_id`, `entity_id`, `group_name`, `transaction_id`,
+`description`, `amount` (an exact decimal string), `currency` and `category`.
+The event preserves the action's original Home Assistant context.
+
+Activity entries and event data are subject to Recorder's retention and filtering
+settings. Expense descriptions and amounts are stored in Recorder when enabled.
+Expenses created directly in Tricount and unconfirmed writes do not generate these events.
+
 ### Expense categories and historical graphs
 
 Enable **Expenses by category** during initial setup or in the integration options. The integration creates monetary sensors in the group's currency for the categories found in the Tricount, including custom labels and uncategorized expenses. New categories are discovered automatically. Each sensor holds the cumulative total of active expenses in its category, and its value can decrease if a transaction is corrected, moved to another category, or removed. Reimbursements and income are excluded.

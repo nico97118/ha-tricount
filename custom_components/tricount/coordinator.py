@@ -7,7 +7,8 @@ from datetime import timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from requests.exceptions import RequestException
 
@@ -27,6 +28,7 @@ from .const import (
     CONF_SENSOR_TYPES,
     CONF_SHARE_TOKEN,
     DOMAIN,
+    EVENT_EXPENSE_ADDED,
     SENSOR_BALANCE,
     SENSOR_EXPENSES,
 )
@@ -151,12 +153,15 @@ class TricountCoordinator(DataUpdateCoordinator[GroupBalances]):
                 balances = await self.expense_history.async_update(balances)
             return balances
 
-    async def async_add_expense(self, expense: ExpenseRequest) -> ExpenseResult:
+    async def async_add_expense(
+        self, expense: ExpenseRequest, device_id: str, context: Context
+    ) -> ExpenseResult:
         """Create an expense and refresh the shared data as a single owned operation."""
         if self._closing:
             raise InvalidExpense("The Tricount is unloading", "entry_unloading")
         return await self._async_run_operation(
-            self._async_write_expense(expense), "Create Tricount expense"
+            self._async_write_expense(expense, device_id, context),
+            "Create Tricount expense",
         )
 
     async def async_refresh_for_action(self) -> None:
@@ -165,7 +170,9 @@ class TricountCoordinator(DataUpdateCoordinator[GroupBalances]):
             raise InvalidExpense("The Tricount is unloading", "entry_unloading")
         await self.async_refresh()
 
-    async def _async_write_expense(self, expense: ExpenseRequest) -> ExpenseResult:
+    async def _async_write_expense(
+        self, expense: ExpenseRequest, device_id: str, context: Context
+    ) -> ExpenseResult:
         async with self._lock:
             if self._closing:
                 raise InvalidExpense("The Tricount is unloading", "entry_unloading")
@@ -201,6 +208,23 @@ class TricountCoordinator(DataUpdateCoordinator[GroupBalances]):
             finally:
                 self.async_persist_credentials()
         _LOGGER.info("Expense created for Tricount entry %s", self.entry.entry_id)
+        entity_id = er.async_get(self.hass).async_get_entity_id(
+            "sensor", DOMAIN, f"{self.entry.entry_id}_group"
+        )
+        self.hass.bus.async_fire(
+            EVENT_EXPENSE_ADDED,
+            {
+                "device_id": device_id,
+                "entity_id": entity_id,
+                "group_name": self.entry.title,
+                "transaction_id": result["transaction_id"],
+                "description": expense.description,
+                "amount": str(expense.amount),
+                "currency": (expense.currency or result["currency"]).upper(),
+                "category": expense.category,
+            },
+            context=context,
+        )
         if not self._closing:
             await self.async_refresh()
         return result
