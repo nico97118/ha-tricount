@@ -48,6 +48,19 @@
       "description": "Actualiser immédiatement le Tricount sélectionné et les capteurs de solde de ses participants."
     }
   },
+  "exceptions": {
+    "invalid_expense": {"message": "Les informations de la dépense sont invalides."},
+    "invalid_participant": {"message": "Le participant est inconnu, inactif ou ambigu."},
+    "invalid_beneficiaries": {"message": "Sélectionnez au moins un bénéficiaire sans doublon."},
+    "invalid_amount": {"message": "Le montant de la dépense doit être positif."},
+    "invalid_amount_precision": {"message": "Le montant comporte trop de décimales pour la devise {currency}."},
+    "exchange_rate_unavailable": {"message": "Aucun taux de change n’est disponible pour la devise sélectionnée."},
+    "invalid_exchange_rate": {"message": "Tricount a retourné un taux de change inutilisable."},
+    "converted_amount_too_small": {"message": "Le montant est trop faible dans la devise du Tricount."},
+    "archived_group": {"message": "Le Tricount est archivé."},
+    "expense_unconfirmed": {"message": "Tricount n’a pas confirmé la dépense. Vérifiez le groupe avant de réessayer."},
+    "refresh_failed": {"message": "Impossible de récupérer les soldes du Tricount."}
+  },
   "entity": {
     "sensor": {
       "tricount_status": {"state": {"active": "Actif", "archived": "Archivé", "offline": "Hors ligne"}, "state_attributes": {"currency": {"name": "Devise de référence"}}},

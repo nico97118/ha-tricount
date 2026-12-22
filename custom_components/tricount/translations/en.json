@@ -48,6 +48,19 @@
       "description": "Refresh the selected Tricount and its participant balance sensors immediately."
     }
   },
+  "exceptions": {
+    "invalid_expense": {"message": "The expense details are invalid."},
+    "invalid_participant": {"message": "The participant is unknown, inactive or ambiguous."},
+    "invalid_beneficiaries": {"message": "Select at least one beneficiary without duplicates."},
+    "invalid_amount": {"message": "The expense amount must be positive."},
+    "invalid_amount_precision": {"message": "The amount has too many decimal places for {currency}."},
+    "exchange_rate_unavailable": {"message": "No exchange rate is available for the selected currency."},
+    "invalid_exchange_rate": {"message": "Tricount returned an unusable exchange rate."},
+    "converted_amount_too_small": {"message": "The amount is too small in the Tricount currency."},
+    "archived_group": {"message": "The Tricount is archived."},
+    "expense_unconfirmed": {"message": "Tricount did not confirm the expense. Check the group before retrying."},
+    "refresh_failed": {"message": "Could not retrieve Tricount balances."}
+  },
   "entity": {
     "sensor": {
       "tricount_status": {"state": {"active": "Active", "archived": "Archived", "offline": "Offline"}, "state_attributes": {"currency": {"name": "Reference currency"}}},

@@ -16,7 +16,13 @@ from homeassistant.helpers import service
 from homeassistant.util import dt as dt_util
 from requests.exceptions import RequestException
 
-from .api import InvalidExpense, add_expense, describe_api_error
+from .api import (
+    ExpenseRequest,
+    ExpenseResult,
+    InvalidExpense,
+    add_expense,
+    describe_api_error,
+)
 from .const import CONF_PAYER, DOMAIN, SERVICE_ADD_EXPENSE, SERVICE_UPDATE
 
 if TYPE_CHECKING:
@@ -25,7 +31,17 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
-def positive_amount(value) -> Decimal:
+def expense_validation_error(error: InvalidExpense) -> ServiceValidationError:
+    """Translate domain validation errors for Home Assistant actions."""
+    return ServiceValidationError(
+        str(error),
+        translation_domain=DOMAIN,
+        translation_key=error.translation_key,
+        translation_placeholders=error.translation_placeholders,
+    )
+
+
+def positive_amount(value: object) -> Decimal:
     """Validate a positive amount before resolving the configured currency."""
     try:
         amount = Decimal(str(value))
@@ -56,32 +72,35 @@ ADD_EXPENSE_SCHEMA = cv.make_entity_service_schema(
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the actions independently of the configured groups."""
 
-    async def async_add_expense(entity: TricountSensor, call: ServiceCall) -> dict:
+    async def async_add_expense(
+        entity: TricountSensor, call: ServiceCall
+    ) -> ExpenseResult:
         coordinator = entity.coordinator
         entry = coordinator.entry
         _LOGGER.debug(
             "Requested expense creation for Tricount entry %s", entry.entry_id
         )
+        beneficiaries = call.data.get("beneficiaries")
+        expense = ExpenseRequest(
+            description=call.data["description"],
+            amount=call.data["amount"],
+            payer=call.data.get("payer", entry.data[CONF_PAYER]),
+            beneficiaries=tuple(beneficiaries) if beneficiaries is not None else None,
+            date=dt_util.now(),
+            category=call.data.get("category"),
+            currency=call.data.get("currency"),
+        )
         async with coordinator.lock:
             try:
                 result = await hass.async_add_executor_job(
-                    add_expense,
-                    coordinator.credentials,
-                    coordinator.token,
-                    call.data["description"],
-                    call.data["amount"],
-                    call.data.get("payer", entry.data[CONF_PAYER]),
-                    call.data.get("beneficiaries"),
-                    dt_util.now(),
-                    call.data.get("category"),
-                    call.data.get("currency"),
+                    add_expense, coordinator.credentials, coordinator.token, expense
                 )
             except InvalidExpense as err:
                 _LOGGER.warning(
                     "Expense rejected for Tricount entry %s due to invalid expense details",
                     entry.entry_id,
                 )
-                raise ServiceValidationError(str(err)) from None
+                raise expense_validation_error(err) from None
             except (
                 RequestException,
                 RuntimeError,
@@ -95,7 +114,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
                     describe_api_error(err),
                 )
                 raise HomeAssistantError(
-                    "Tricount did not confirm the expense. Check the group before retrying."
+                    "Tricount did not confirm the expense. Check the group before retrying.",
+                    translation_domain=DOMAIN,
+                    translation_key="expense_unconfirmed",
                 ) from None
             finally:
                 coordinator.async_persist_credentials()
@@ -110,7 +131,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
         )
         await coordinator.async_refresh()
         if not coordinator.last_update_success:
-            raise HomeAssistantError("Could not retrieve Tricount balances")
+            raise HomeAssistantError(
+                "Could not retrieve Tricount balances",
+                translation_domain=DOMAIN,
+                translation_key="refresh_failed",
+            )
 
     service.async_register_platform_entity_service(
         hass,

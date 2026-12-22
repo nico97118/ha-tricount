@@ -12,7 +12,7 @@ from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.config_entries import ConfigEntries
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.recorder import async_initialize_recorder
 from homeassistant.setup import async_setup_component
@@ -131,9 +131,10 @@ class TestEntityActions:
         assert response == {second: {"transaction_id": 42, "currency": "EUR"}}
         self.add_expense.assert_called_once()
         assert self.add_expense.call_args.args[1] == "tGroup2"
-        assert self.add_expense.call_args.args[4] == "member-2"
-        assert self.add_expense.call_args.args[7] == "Food 🥐"
-        assert self.add_expense.call_args.args[8] == "USD"
+        expense = self.add_expense.call_args.args[2]
+        assert expense.payer == "member-2"
+        assert expense.category == "Food 🥐"
+        assert expense.currency == "USD"
         assert (
             f"Expense created for Tricount entry {self.entries[2].entry_id}"
             in caplog.text
@@ -215,10 +216,11 @@ class TestEntityActions:
             )
         ]
         target = {"entity_id": self.entity_id(1)}
-        with pytest.raises(HomeAssistantError):
+        with pytest.raises(HomeAssistantError) as error:
             await self.hass.services.async_call(
                 "tricount", "update", target=target, blocking=True
             )
+        assert error.value.translation_key == "refresh_failed"
         assert entry.runtime_data.data is previous
         assert self.hass.states.get(self.entity_id(1)).state == "offline"
         assert (
@@ -256,7 +258,9 @@ class TestEntityActions:
         self.add_expense.side_effect = HTTPError(
             "https://tricount.com/confidential-share-token", response=response
         )
-        with pytest.raises(HomeAssistantError, match="Check the group before retrying"):
+        with pytest.raises(
+            HomeAssistantError, match="Check the group before retrying"
+        ) as error:
             await self.hass.services.async_call(
                 "tricount",
                 "add_expense",
@@ -265,6 +269,8 @@ class TestEntityActions:
                 blocking=True,
             )
         self.add_expense.assert_called_once()
+        assert error.value.translation_domain == "tricount"
+        assert error.value.translation_key == "expense_unconfirmed"
         errors = [
             record
             for record in caplog.records
@@ -277,6 +283,24 @@ class TestEntityActions:
         assert self.entries[1].entry_id in errors[0].getMessage()
         assert "confidential-share-token" not in caplog.text
         assert "Private expense description" not in caplog.text
+
+    async def test_invalid_expense_exposes_localized_error(self):
+        self.add_expense.side_effect = api.InvalidExpense(
+            "Amount has too many decimal places for JPY",
+            "invalid_amount_precision",
+            {"currency": "JPY"},
+        )
+        with pytest.raises(ServiceValidationError) as error:
+            await self.hass.services.async_call(
+                "tricount",
+                "add_expense",
+                {"description": "Test", "amount": 1.5, "currency": "JPY"},
+                target={"entity_id": self.entity_id(1)},
+                blocking=True,
+            )
+        assert error.value.translation_domain == "tricount"
+        assert error.value.translation_key == "invalid_amount_precision"
+        assert error.value.translation_placeholders == {"currency": "JPY"}
 
     async def test_configuration_failure_logs_safe_diagnostics(
         self, monkeypatch, caplog

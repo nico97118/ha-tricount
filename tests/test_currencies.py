@@ -56,13 +56,15 @@ def submit(amount, currency=None, category=None):
     return api.add_expense(
         Credentials("app", "key", "token"),
         "tTest",
-        "Test expense",
-        Decimal(amount),
-        "alice",
-        None,
-        datetime.now(UTC),
-        category,
-        currency,
+        api.ExpenseRequest(
+            "Test expense",
+            Decimal(amount),
+            "alice",
+            None,
+            datetime.now(UTC),
+            category,
+            currency,
+        ),
     )
 
 

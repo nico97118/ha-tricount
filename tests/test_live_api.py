@@ -114,13 +114,15 @@ def test_live_expense_cycle(
             result = api.add_expense(
                 credentials,
                 token,
-                description,
-                amount,
-                payer.uuid,
-                [payer.uuid, beneficiary.uuid],
-                expense_date,
-                category,
-                currency,
+                api.ExpenseRequest(
+                    description,
+                    amount,
+                    payer.uuid,
+                    (payer.uuid, beneficiary.uuid),
+                    expense_date,
+                    category,
+                    currency,
+                ),
             )
             returned_id = result["transaction_id"]
             assert type(returned_id) is int and returned_id > 0

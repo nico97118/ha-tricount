@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from hashlib import sha256
+from typing import TypedDict
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -71,9 +72,37 @@ def describe_api_error(error: Exception) -> str:
 class InvalidExpense(ValueError):
     """The group or expense cannot be used with the supplied parameters."""
 
+    def __init__(
+        self,
+        message: str,
+        translation_key: str = "invalid_expense",
+        translation_placeholders: dict[str, str] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.translation_key = translation_key
+        self.translation_placeholders = translation_placeholders
+
 
 class InvalidLedger(ValueError):
     """Tricount returned inconsistent financial data."""
+
+
+@dataclass(frozen=True)
+class ExpenseRequest:
+    """Validated inputs for creating one expense in a Tricount."""
+
+    description: str
+    amount: Decimal
+    payer: str
+    beneficiaries: tuple[str, ...] | None
+    date: datetime
+    category: str | None = None
+    currency: str | None = None
+
+
+class ExpenseResult(TypedDict):
+    transaction_id: int
+    currency: str
 
 
 @dataclass(frozen=True)
@@ -267,7 +296,9 @@ def resolve_member(members: list[Member], identifier: str) -> Member:
     if not matches:
         matches = [member for member in members if member.display_name == identifier]
     if len(matches) != 1:
-        raise InvalidExpense("Participant is unknown, inactive or ambiguous")
+        raise InvalidExpense(
+            "Participant is unknown, inactive or ambiguous", "invalid_participant"
+        )
     return matches[0]
 
 
@@ -286,34 +317,38 @@ def split_amount(amount: Decimal, currency: str, count: int) -> list[Decimal]:
 def create_foreign_expense(
     client: TricountAPI,
     group: Tricount,
-    description: str,
-    amount: Decimal,
+    expense: ExpenseRequest,
     currency: str,
     payer: Member,
     beneficiaries: list[Member],
-    date: datetime,
-    standard_category: Category | None,
-    custom_category: str | None,
 ) -> int:
     """Create a foreign expense with exact allocations in both currencies."""
+    amount = expense.amount
     try:
         _LOGGER.debug("Retrieving the Tricount exchange rate for a foreign expense")
         rate = Decimal(str(client.get_exchange_rate(currency, group.currency)))
     except ValueError, InvalidOperation:
         raise InvalidExpense(
-            "No exchange rate is available for the selected currency"
+            "No exchange rate is available for the selected currency",
+            "exchange_rate_unavailable",
         ) from None
     if not rate.is_finite() or rate <= 0:
-        raise InvalidExpense("Tricount returned an invalid exchange rate")
+        raise InvalidExpense(
+            "Tricount returned an invalid exchange rate", "invalid_exchange_rate"
+        )
 
     try:
         converted = (amount * rate).quantize(
             currency_quantum(group.currency), rounding=ROUND_HALF_UP
         )
     except ArithmeticError:
-        raise InvalidExpense("Tricount returned an unusable exchange rate") from None
+        raise InvalidExpense(
+            "Tricount returned an unusable exchange rate", "invalid_exchange_rate"
+        ) from None
     if converted <= 0:
-        raise InvalidExpense("Amount is too small in the Tricount currency")
+        raise InvalidExpense(
+            "Amount is too small in the Tricount currency", "converted_amount_too_small"
+        )
 
     local_shares = split_amount(amount, currency, len(beneficiaries))
     converted_shares = split_amount(converted, group.currency, len(beneficiaries))
@@ -325,7 +360,7 @@ def create_foreign_expense(
     # tricount-api, then replace this direct request once that support is released.
     payload = {
         "uuid": str(uuid4()),
-        "description": description,
+        "description": expense.description,
         "amount": {"value": format(-converted, "f"), "currency": group.currency},
         "amount_local": {"value": format(-amount, "f"), "currency": currency},
         "exchange_rate": format(rate, "f"),
@@ -349,8 +384,9 @@ def create_foreign_expense(
         ],
         "type_transaction": TransactionType.NORMAL.value,
         "status": TransactionStatus.ACTIVE.value,
-        "date": date.strftime("%Y-%m-%d %H:%M:%S.%f"),
+        "date": expense.date.strftime("%Y-%m-%d %H:%M:%S.%f"),
     }
+    standard_category, custom_category = parse_category(expense.category)
     if custom_category:
         payload["category"] = Category.OTHER.value
         payload["category_custom"] = custom_category
@@ -371,66 +407,73 @@ def create_foreign_expense(
     return transaction_id
 
 
+def parse_category(category: str | None) -> tuple[Category | None, str | None]:
+    """Separate standard Tricount identifiers from custom category labels."""
+    if category is None:
+        return None, None
+    try:
+        return Category(category.upper()), None
+    except ValueError:
+        return None, category
+
+
 def add_expense(
-    credentials: Credentials,
-    token: str,
-    description: str,
-    amount: Decimal,
-    payer: str,
-    beneficiaries: list[str] | None,
-    date: datetime,
-    category: str | None = None,
-    currency: str | None = None,
-) -> dict:
+    credentials: Credentials, token: str, expense: ExpenseRequest
+) -> ExpenseResult:
     """Join the configured group, resolve current members, and create one expense."""
-    standard_category = None
-    custom_category = None
-    if category is not None:
-        try:
-            standard_category = Category(category.upper())
-        except ValueError:
-            custom_category = category
+    amount = expense.amount
+    standard_category, custom_category = parse_category(expense.category)
 
     with authenticated_client(credentials) as client:
         _LOGGER.debug("Joining shared Tricount group to create an expense")
         group = client.join_tricount(token)
         if group.is_archived:
-            raise InvalidExpense("The Tricount is archived")
+            raise InvalidExpense("The Tricount is archived", "archived_group")
         members = active_members(group)
-        paid_by = resolve_member(members, payer)
+        paid_by = resolve_member(members, expense.payer)
         split = (
             members
-            if beneficiaries is None
-            else [resolve_member(members, identifier) for identifier in beneficiaries]
+            if expense.beneficiaries is None
+            else [
+                resolve_member(members, identifier)
+                for identifier in expense.beneficiaries
+            ]
         )
         if not split or len({member.uuid for member in split}) != len(split):
-            raise InvalidExpense("Select at least one beneficiary without duplicates")
+            raise InvalidExpense(
+                "Select at least one beneficiary without duplicates",
+                "invalid_beneficiaries",
+            )
 
-        expense_currency = currency.upper() if currency is not None else group.currency
+        expense_currency = (
+            expense.currency.upper() if expense.currency is not None else group.currency
+        )
         if not amount.is_finite() or amount <= 0:
-            raise InvalidExpense("Expense amount must be positive")
+            raise InvalidExpense("Expense amount must be positive", "invalid_amount")
         if amount != amount.quantize(currency_quantum(expense_currency)):
             raise InvalidExpense(
-                f"Amount has too many decimal places for {expense_currency}"
+                f"Amount has too many decimal places for {expense_currency}",
+                "invalid_amount_precision",
+                {"currency": expense_currency},
             )
         _LOGGER.debug(
             "Submitting Tricount expense (beneficiaries: %d, categorized: %s, custom category: %s)",
             len(split),
-            category is not None,
+            expense.category is not None,
             custom_category is not None,
         )
         if expense_currency == group.currency:
             shares = split_amount(amount, expense_currency, len(split))
             transaction_id = client.create_transaction_custom_split(
                 tricount=group,
-                description=description,
+                description=expense.description,
                 amount=float(amount),
                 payer=paid_by,
                 allocations=[
                     (member, float(share))
                     for member, share in zip(split, shares, strict=True)
                 ],
-                date=date,
+                date=expense.date,
                 category=standard_category,
                 category_custom=custom_category,
             )
@@ -438,14 +481,10 @@ def add_expense(
             transaction_id = create_foreign_expense(
                 client,
                 group,
-                description,
-                amount,
+                expense,
                 expense_currency,
                 paid_by,
                 split,
-                date,
-                standard_category,
-                custom_category,
             )
         _LOGGER.debug("Tricount API confirmed expense creation")
         return {"transaction_id": transaction_id, "currency": group.currency}

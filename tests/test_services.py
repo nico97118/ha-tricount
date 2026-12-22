@@ -81,12 +81,14 @@ def test_expense_routes_category_to_api(monkeypatch, value, standard, custom, ca
     api.add_expense(
         Credentials("app", "key", "device-token"),
         "tTest",
-        "Private expense description",
-        Decimal("1.00"),
-        "alice",
-        None,
-        datetime.now(UTC),
-        value,
+        api.ExpenseRequest(
+            "Private expense description",
+            Decimal("1.00"),
+            "alice",
+            None,
+            datetime.now(UTC),
+            value,
+        ),
     )
 
     call = client.create_transaction_custom_split.call_args.kwargs
@@ -116,6 +118,32 @@ def test_category_selector_matches_the_translations_and_api(
         (INTEGRATION / "translations" / f"{language}.json").read_text()
     )
     assert set(translations["selector"]["expense_category"]["options"]) == set(options)
+
+
+def test_action_errors_have_english_and_french_translations():
+    english = json.loads((INTEGRATION / "translations" / "en.json").read_text())[
+        "exceptions"
+    ]
+    french = json.loads((INTEGRATION / "translations" / "fr.json").read_text())[
+        "exceptions"
+    ]
+    keys = {
+        "invalid_expense",
+        "invalid_participant",
+        "invalid_beneficiaries",
+        "invalid_amount",
+        "invalid_amount_precision",
+        "exchange_rate_unavailable",
+        "invalid_exchange_rate",
+        "converted_amount_too_small",
+        "archived_group",
+        "expense_unconfirmed",
+        "refresh_failed",
+    }
+    assert keys <= english.keys() == french.keys()
+    for translations in (english, french):
+        assert all(translations[key]["message"] for key in keys)
+        assert "{currency}" in translations["invalid_amount_precision"]["message"]
 
 
 def test_removed_category_custom_field_is_rejected(expense):
