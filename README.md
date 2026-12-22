@@ -210,6 +210,56 @@ entities:
 
 For a stacked cumulative view, use `chart_type: line-stack` and `stat_types: [sum]`. The entity history panel and Mini Graph Card use sensor state history, so they show the current totals recorded since installation.
 
+#### Dynamic monthly stacked chart
+
+Install [Auto-Entities](https://github.com/thomasloven/lovelace-auto-entities) through HACS or the Home Assistant Marketplace. It automatically adds the statistics for all discovered categories of a selected Tricount device, including custom categories.
+
+![Monthly stacked expenses chart with example categories and simulated values](docs/images/monthly-expenses.png)
+
+*Illustrative chart using simulated expenses, including the custom category EV charging.*
+
+1. Open the Tricount device in **Settings > Devices & services** and copy its device ID from the device page URL.
+2. In **Developer tools > Template**, replace `TRICOUNT_DEVICE_ID` and run the following template to obtain one existing historical statistic ID.
+
+```jinja
+{{ states.sensor
+  | selectattr('entity_id', 'in', device_entities('TRICOUNT_DEVICE_ID'))
+  | selectattr('attributes.history_statistic_id', 'defined')
+  | map(attribute='attributes.history_statistic_id')
+  | first | default('') }}
+```
+
+3. Add a manual dashboard card with the YAML below. Replace `TRICOUNT_DEVICE_ID` with the device ID and `TRICOUNT_HISTORY_STATISTIC_ID` with the result from step 2.
+
+```yaml
+type: custom:auto-entities
+card:
+  type: statistics-graph
+  title: Monthly expenses by category
+  chart_type: bar-stack
+  period: month
+  days_to_show: 365
+  stat_types:
+    - change
+entities:
+  - TRICOUNT_HISTORY_STATISTIC_ID
+unique: entity
+filter:
+  template: |
+    {{ states.sensor
+      | selectattr('entity_id', 'in', device_entities('TRICOUNT_DEVICE_ID'))
+      | selectattr('attributes.history_statistic_id', 'defined')
+      | map(attribute='attributes.history_statistic_id')
+      | list }}
+show_empty: false
+```
+
+Each bar shows the total expenses for that month using the historical daily changes. Newly discovered categories appear automatically. The initial statistic prevents an empty graph configuration on startup in Auto-Entities 1.16.1, and `unique: entity` prevents duplicates ([known issue](https://github.com/thomasloven/lovelace-auto-entities/issues/555)).
+
+If the template returns an empty result, enable **Expenses by category** and verify that the Tricount has transactions and the category sensors have a `history_statistic_id` attribute.
+
+#### Inspect historical statistics
+
 To inspect the historical import directly, open **Developer tools > Actions**, select `recorder.get_statistics`, and enter the actual `history_statistic_id` from the category sensor. Choose a start date before installing the integration, the `day` period and the `sum` and `change` types. The response includes the dated cumulative totals and daily changes available to statistics cards.
 
 The imported statistics remain in Recorder when the expense sensor option is disabled and resume synchronization when the option is enabled again. Removing a Tricount integration entry deletes its imported statistics and category catalog. If Recorder is unavailable, the statistics cleanup is retried during the next Tricount setup.
