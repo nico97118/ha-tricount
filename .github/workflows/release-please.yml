@@ -1,0 +1,99 @@
+name: Release Please
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-please-main
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check release candidate CI
+        id: candidate
+        run: |
+          set -euo pipefail
+
+          pending=$(gh pr list --state merged --base main \
+            --head release-please--branches--main --label 'autorelease: pending' \
+            --limit 100 --json number,mergeCommit)
+          count=$(jq length <<< "$pending")
+          if [[ "$count" -gt 1 ]]; then
+            echo 'Multiple pending release pull requests found.' >&2
+            exit 1
+          fi
+
+          if [[ "$count" == 1 ]]; then
+            number=$(jq -er '.[0].number' <<< "$pending")
+            sha=$(jq -er '.[0].mergeCommit.oid' <<< "$pending")
+            author=$(gh api "repos/$GH_REPO/pulls/$number" --jq '.user.login')
+            if [[ "$author" != 'github-actions[bot]' ]]; then
+              echo 'The pending release pull request was not created by GitHub Actions.' >&2
+              exit 1
+            fi
+            publish=true
+          else
+            sha=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha')
+            publish=false
+          fi
+
+          successful=$(gh api --method GET "repos/$GH_REPO/actions/workflows/ci.yml/runs" \
+            -f head_sha="$sha" -f branch=main -f event=push -f status=success \
+            --jq '.workflow_runs | length')
+          if [[ "$successful" == 0 ]]; then
+            echo "Waiting for successful push CI on $sha."
+            exit 0
+          fi
+
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Run Release Please
+        if: steps.candidate.outputs.ready == 'true'
+        id: release
+        uses: googleapis/release-please-action@v5.0.4
+        with:
+          target-branch: main
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-release: ${{ steps.candidate.outputs.publish != 'true' }}
+
+      - name: Check published release SHA
+        if: steps.release.outputs.release_created == 'true'
+        env:
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+          VERIFIED_SHA: ${{ steps.candidate.outputs.sha }}
+        run: test "$RELEASE_SHA" = "$VERIFIED_SHA"
+
+      - name: Run CI on the release pull request
+        if: steps.release.outputs.prs_created == 'true'
+        env:
+          RELEASE_PR: ${{ steps.release.outputs.pr }}
+        run: |
+          set -euo pipefail
+          branch=$(jq -er '.headBranchName' <<< "$RELEASE_PR")
+          gh workflow run ci.yml --ref "$branch"

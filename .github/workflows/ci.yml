@@ -1,0 +1,174 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Python quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.14'
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Ruff
+        run: ruff check custom_components tests
+      - name: Black
+        run: black --check custom_components tests
+      - name: Verify release version
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          manifest = json.loads(Path('custom_components/tricount/manifest.json').read_text())
+          release = json.loads(Path('.release-please-manifest.json').read_text())
+          assert manifest['version'] == release['.'], 'Release version mismatch'
+          PY
+
+  conventional-commits:
+    name: Conventional Commits
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate conventional commit subjects
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          import subprocess
+
+          if os.environ['EVENT_NAME'] == 'pull_request':
+              subjects = [os.environ['PR_TITLE']]
+          else:
+              before = os.environ.get('BEFORE', '')
+              revision = [f'{before}..HEAD'] if before and set(before) != {'0'} else ['-1']
+              subjects = subprocess.check_output(
+                  ['git', 'log', '--format=%s', *revision], text=True
+              ).splitlines()
+
+          pattern = re.compile(r'^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([^)]+\))?!?: \S.*$')
+          invalid = [subject for subject in subjects if not pattern.fullmatch(subject)]
+          if invalid:
+              raise SystemExit('Invalid Conventional Commit subjects:\n' + '\n'.join(invalid))
+          PY
+
+  hacs:
+    name: HACS validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate custom integration
+        uses: hacs/action@22.5.0
+        with:
+          category: integration
+          comment: false
+          # Brand images are optional for custom repository installation.
+          ignore: brands
+
+  hassfest:
+    name: Hassfest validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: home-assistant/actions/hassfest@master
+
+  tests:
+    name: Tests (Home Assistant ${{ matrix.homeassistant }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        homeassistant: [minimum, latest]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Install Home Assistant and integration dependencies
+        env:
+          HA_VERSION: ${{ matrix.homeassistant }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          manifest = json.loads(Path('custom_components/tricount/manifest.json').read_text())
+          hacs = json.loads(Path('hacs.json').read_text())
+          homeassistant = 'homeassistant'
+          if os.environ['HA_VERSION'] == 'minimum':
+              homeassistant += f"=={hacs['homeassistant']}"
+
+          subprocess.run(
+              [sys.executable, '-m', 'pip', 'install', homeassistant, *manifest['requirements']],
+              check=True,
+          )
+          PY
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+  report-release-pr-ci:
+    name: Report release PR CI
+    needs: [quality, conventional-commits, hacs, hassfest, tests]
+    if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release-please--branches--main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: ${{ github.sha }}
+      SUCCESS: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Report the release branch CI result on the pull request commit
+        run: |
+          set -euo pipefail
+
+          pr=$(gh pr list --state open --base main --head release-please--branches--main \
+            --json number,headRefOid | jq -r --arg sha "$SHA" '.[] | select(.headRefOid == $sha) | .number')
+          if [[ -z "$pr" ]]; then
+            echo 'The release pull request has already changed or closed.'
+            exit 0
+          fi
+          author=$(gh api "repos/$GH_REPO/pulls/$pr" --jq '.user.login')
+          if [[ "$author" != 'github-actions[bot]' ]]; then
+            echo 'The release pull request was not created by GitHub Actions.' >&2
+            exit 1
+          fi
+
+          state=failure
+          if [[ "$SUCCESS" == true ]]; then
+            state=success
+          fi
+          gh api --method POST "repos/$GH_REPO/statuses/$SHA" \
+            -f state="$state" -f context='Release Please / CI' \
+            -f description="Release branch CI: $state" -f target_url="$RUN_URL"

@@ -107,6 +107,29 @@ The setup wizard uses the sharing link to retrieve the group and its participant
 
 The integration uses [tricount-api 0.1.6](https://pypi.org/project/tricount-api/0.1.6/), an unofficial Python library based on Tricount's internal application API. Changes to that API may affect the integration. If a network failure leaves the result of an expense creation uncertain, check Tricount before retrying to avoid duplicate expenses.
 
+## Development and releases
+
+Use Conventional Commits for commit subjects and pull request titles. For example, `fix: correct a balance` and `feat: add a sensor`. Include `!` in the subject or a `BREAKING CHANGE:` footer for incompatible changes. Squash merges preserve the pull request title as the commit subject.
+
+The CI runs Ruff, Black, HACS, Hassfest, and the tests against the minimum supported Home Assistant release and the latest release compatible with the configured Python version. To run the Python quality checks and tests locally, in an environment with Home Assistant and the integration requirements installed:
+
+```bash
+python -m pip install -r requirements-dev.txt
+ruff check custom_components tests
+black --check custom_components tests
+python -m unittest discover -s tests -v
+```
+
+Release Please prepares the release pull request, updates `CHANGELOG.md` and the Home Assistant integration manifest, and publishes a GitHub Release only when its merged commit has passed CI on `main`.
+
+| Change | Before 1.0.0 | From 1.0.0 |
+| --- | --- | --- |
+| `fix` | Patch | Patch |
+| `feat` | Minor | Minor |
+| Breaking change | Minor | Major |
+
+Use a `Release-As: 1.0.0` footer when explicitly promoting the project to its first stable version. Release Please owns the versions in `.release-please-manifest.json` and `custom_components/tricount/manifest.json`.
+
 ## License
 
 This project is licensed under the [GNU General Public License version 3](LICENSE) (GPL-3.0-only).
