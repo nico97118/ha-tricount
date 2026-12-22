@@ -24,6 +24,11 @@ async def coordinator(tmp_path):
             "payer": "alice",
         },
     )
+    entry.async_create_task.side_effect = (
+        lambda hass, operation, name, **kwargs: hass.async_create_task(
+            operation, name, **kwargs
+        )
+    )
     return TricountCoordinator(hass, entry)
 
 

@@ -2,7 +2,9 @@
 
 import asyncio
 import logging
+from collections.abc import Coroutine
 from datetime import timedelta
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -11,7 +13,16 @@ from requests.exceptions import RequestException
 
 from tricount import Credentials, CredentialsNotReusableError
 
-from .api import GroupBalances, InvalidLedger, describe_api_error, fetch_balances
+from .api import (
+    ExpenseRequest,
+    ExpenseResult,
+    GroupBalances,
+    InvalidExpense,
+    InvalidLedger,
+    add_expense,
+    describe_api_error,
+    fetch_balances,
+)
 from .const import (
     CONF_SENSOR_TYPES,
     CONF_SHARE_TOKEN,
@@ -22,6 +33,10 @@ from .const import (
 from .history import ExpenseHistory
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class ExpenseWriteFailed(RuntimeError):
+    """The API did not confirm creation of an expense."""
 
 
 class TricountCoordinator(DataUpdateCoordinator[GroupBalances]):
@@ -39,7 +54,9 @@ class TricountCoordinator(DataUpdateCoordinator[GroupBalances]):
         self.entry = entry
         self.credentials = Credentials.from_dict(entry.data)
         self.token = entry.data[CONF_SHARE_TOKEN]
-        self.lock = asyncio.Lock()
+        self._lock = asyncio.Lock()
+        self._operations: set[asyncio.Task[Any]] = set()
+        self._closing = False
         self.expense_history = (
             ExpenseHistory(hass, entry)
             if SENSOR_EXPENSES in entry.options.get(CONF_SENSOR_TYPES, [SENSOR_BALANCE])
@@ -47,7 +64,52 @@ class TricountCoordinator(DataUpdateCoordinator[GroupBalances]):
         )
 
     async def _async_update_data(self) -> GroupBalances:
-        async with self.lock:
+        if self._closing:
+            return self.data
+        return await self._async_run_operation(
+            self._async_fetch_balances(), "Refresh Tricount"
+        )
+
+    async def _async_run_operation[T](
+        self, operation: Coroutine[Any, Any, T], name: str
+    ) -> T:
+        """Run API work under the entry's ownership even if its caller is cancelled."""
+        task = self.entry.async_create_task(
+            self.hass, operation, name, eager_start=False
+        )
+        self._operations.add(task)
+        task.add_done_callback(self._operation_done)
+        return await asyncio.shield(task)
+
+    @callback
+    def _operation_done(self, task: asyncio.Task[Any]) -> None:
+        self._operations.discard(task)
+        # A cancelled caller may no longer be present to retrieve the result.
+        if not task.cancelled():
+            task.exception()
+
+    async def async_prepare_unload(self) -> None:
+        """Reject new operations and wait for already-started API work to finish."""
+        self._closing = True
+        if self._operations:
+            await asyncio.gather(
+                *(asyncio.shield(task) for task in tuple(self._operations)),
+                return_exceptions=True,
+            )
+
+    @callback
+    def async_cancel_unload(self) -> None:
+        """Allow operations again if unloading the entry failed."""
+        self._closing = False
+
+    async def async_shutdown(self) -> None:
+        await super().async_shutdown()
+        await self.async_prepare_unload()
+
+    async def _async_fetch_balances(self) -> GroupBalances:
+        async with self._lock:
+            if self._closing:
+                return self.data
             _LOGGER.debug(
                 "Refreshing balances for Tricount entry %s", self.entry.entry_id
             )
@@ -88,6 +150,60 @@ class TricountCoordinator(DataUpdateCoordinator[GroupBalances]):
             if self.expense_history is not None:
                 balances = await self.expense_history.async_update(balances)
             return balances
+
+    async def async_add_expense(self, expense: ExpenseRequest) -> ExpenseResult:
+        """Create an expense and refresh the shared data as a single owned operation."""
+        if self._closing:
+            raise InvalidExpense("The Tricount is unloading", "entry_unloading")
+        return await self._async_run_operation(
+            self._async_write_expense(expense), "Create Tricount expense"
+        )
+
+    async def async_refresh_for_action(self) -> None:
+        """Refresh a configured entry when explicitly requested by an action."""
+        if self._closing:
+            raise InvalidExpense("The Tricount is unloading", "entry_unloading")
+        await self.async_refresh()
+
+    async def _async_write_expense(self, expense: ExpenseRequest) -> ExpenseResult:
+        async with self._lock:
+            if self._closing:
+                raise InvalidExpense("The Tricount is unloading", "entry_unloading")
+            _LOGGER.debug(
+                "Requested expense creation for Tricount entry %s", self.entry.entry_id
+            )
+            try:
+                result = await self.hass.async_add_executor_job(
+                    add_expense, self.credentials, self.token, expense
+                )
+            except InvalidExpense:
+                _LOGGER.warning(
+                    "Expense rejected for Tricount entry %s due to invalid expense details",
+                    self.entry.entry_id,
+                )
+                raise
+            except (
+                RequestException,
+                RuntimeError,
+                ValueError,
+                KeyError,
+                TypeError,
+                ArithmeticError,
+            ) as err:
+                _LOGGER.error(
+                    "Tricount entry %s did not confirm expense creation (%s). Check the group before retrying",
+                    self.entry.entry_id,
+                    describe_api_error(err),
+                )
+                raise ExpenseWriteFailed(
+                    "Tricount did not confirm the expense. Check the group before retrying."
+                ) from None
+            finally:
+                self.async_persist_credentials()
+        _LOGGER.info("Expense created for Tricount entry %s", self.entry.entry_id)
+        if not self._closing:
+            await self.async_refresh()
+        return result
 
     @callback
     def async_persist_credentials(self) -> None:

@@ -137,6 +137,7 @@ def test_action_errors_have_english_and_french_translations():
         "invalid_exchange_rate",
         "converted_amount_too_small",
         "archived_group",
+        "entry_unloading",
         "expense_unconfirmed",
         "refresh_failed",
     }

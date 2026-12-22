@@ -38,7 +38,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a configured Tricount."""
-    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    coordinator = entry.runtime_data
+    unloaded = False
+    try:
+        await coordinator.async_prepare_unload()
+        unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    finally:
+        if not unloaded:
+            coordinator.async_cancel_unload()
     if unloaded:
         _LOGGER.info("Unloaded Tricount entry %s", entry.entry_id)
     return unloaded

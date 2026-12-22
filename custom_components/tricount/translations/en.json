@@ -58,6 +58,7 @@
     "invalid_exchange_rate": {"message": "Tricount returned an unusable exchange rate."},
     "converted_amount_too_small": {"message": "The amount is too small in the Tricount currency."},
     "archived_group": {"message": "The Tricount is archived."},
+    "entry_unloading": {"message": "The Tricount is being unloaded. Try again after setup completes."},
     "expense_unconfirmed": {"message": "Tricount did not confirm the expense. Check the group before retrying."},
     "refresh_failed": {"message": "Could not retrieve Tricount balances."}
   },

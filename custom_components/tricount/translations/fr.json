@@ -58,6 +58,7 @@
     "invalid_exchange_rate": {"message": "Tricount a retourné un taux de change inutilisable."},
     "converted_amount_too_small": {"message": "Le montant est trop faible dans la devise du Tricount."},
     "archived_group": {"message": "Le Tricount est archivé."},
+    "entry_unloading": {"message": "Le Tricount est en cours de déchargement. Réessayez une fois la configuration terminée."},
     "expense_unconfirmed": {"message": "Tricount n’a pas confirmé la dépense. Vérifiez le groupe avant de réessayer."},
     "refresh_failed": {"message": "Impossible de récupérer les soldes du Tricount."}
   },

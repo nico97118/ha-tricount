@@ -1,6 +1,8 @@
 """Exercise native Home Assistant action targeting with multiple Tricount groups."""
 
+import asyncio
 import logging
+import threading
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import Mock
@@ -21,7 +23,7 @@ from requests import Response
 from requests.exceptions import HTTPError
 from tricount import Allocation, Amount, Credentials, Member, Transaction, Tricount
 
-from custom_components.tricount import api, config_flow, coordinator, services
+from custom_components.tricount import api, config_flow, coordinator
 
 
 @pytest.fixture
@@ -81,7 +83,7 @@ class TestEntityActions:
         )
         monkeypatch.setattr(coordinator, "fetch_balances", self.fetch_balances)
         self.add_expense = Mock(return_value={"transaction_id": 42, "currency": "EUR"})
-        monkeypatch.setattr(services, "add_expense", self.add_expense)
+        monkeypatch.setattr(coordinator, "add_expense", self.add_expense)
 
         self.entries = {}
         for number in (1, 2):
@@ -150,6 +152,154 @@ class TestEntityActions:
                 target={"entity_id": self.entity_id(1, "member-1_balance")},
                 blocking=True,
             )
+        self.add_expense.assert_called_once()
+
+    def _block_expense_write(self):
+        """Hold an executor write open until the test releases it."""
+        started = threading.Event()
+        release = threading.Event()
+        completed = threading.Event()
+
+        def write(credentials, token, expense):
+            started.set()
+            assert release.wait(5)
+            credentials.device_token = "renewed-device-token"
+            completed.set()
+            return {"transaction_id": 42, "currency": "EUR"}
+
+        self.add_expense.side_effect = write
+        fetch_balances = self.fetch_balances.side_effect
+
+        def guarded_fetch(credentials, token):
+            if token == "tGroup1" and started.is_set():
+                assert (
+                    completed.is_set()
+                ), "Refresh overlapped an unfinished expense write"
+            return fetch_balances(credentials, token)
+
+        self.fetch_balances.side_effect = guarded_fetch
+        return started, release, completed
+
+    async def test_cancelled_expense_keeps_write_owned_until_completion(self):
+        started, release, completed = self._block_expense_write()
+        entity = self.entity_id(1)
+        action = asyncio.create_task(
+            self.hass.services.async_call(
+                "tricount",
+                "add_expense",
+                {"description": "Test", "amount": 10},
+                target={"entity_id": entity},
+                blocking=True,
+            )
+        )
+        refresh = None
+        try:
+            assert await asyncio.to_thread(started.wait, 2)
+            action.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await action
+            assert not completed.is_set()
+            refresh = asyncio.create_task(
+                self.hass.services.async_call(
+                    "tricount",
+                    "update",
+                    target={"entity_id": entity},
+                    blocking=True,
+                )
+            )
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(asyncio.shield(refresh), 0.1)
+        finally:
+            release.set()
+        await asyncio.wait_for(refresh, 2)
+        await self.hass.async_block_till_done()
+        assert completed.is_set()
+        assert self.entries[1].data["device_token"] == "renewed-device-token"
+        self.add_expense.assert_called_once()
+
+    async def test_reload_waits_for_expense_and_rejects_new_writes(self):
+        started, release, completed = self._block_expense_write()
+        entry = self.entries[1]
+        old_coordinator = entry.runtime_data
+        entity = self.entity_id(1)
+        action = asyncio.create_task(
+            self.hass.services.async_call(
+                "tricount",
+                "add_expense",
+                {"description": "Test", "amount": 10},
+                target={"entity_id": entity},
+                blocking=True,
+            )
+        )
+        reload = None
+        try:
+            assert await asyncio.to_thread(started.wait, 2)
+            reload = asyncio.create_task(
+                self.hass.config_entries.async_reload(entry.entry_id)
+            )
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(asyncio.shield(reload), 0.1)
+            assert entry.runtime_data is old_coordinator
+            with pytest.raises(ServiceValidationError) as error:
+                await self.hass.services.async_call(
+                    "tricount",
+                    "add_expense",
+                    {"description": "Another", "amount": 10},
+                    target={"entity_id": entity},
+                    blocking=True,
+                )
+            assert error.value.translation_key == "entry_unloading"
+        finally:
+            release.set()
+        await asyncio.wait_for(action, 2)
+        assert await asyncio.wait_for(reload, 2)
+        assert completed.is_set()
+        assert entry.runtime_data is not old_coordinator
+        assert entry.runtime_data.credentials.device_token == "renewed-device-token"
+        self.add_expense.assert_called_once()
+
+    async def test_cancelled_refresh_cannot_overlap_an_expense(self):
+        started = threading.Event()
+        release = threading.Event()
+        completed = threading.Event()
+        fetch_balances = self.fetch_balances.side_effect
+
+        def fetch(credentials, token):
+            if not started.is_set():
+                started.set()
+                assert release.wait(5)
+                completed.set()
+            return fetch_balances(credentials, token)
+
+        self.fetch_balances.side_effect = fetch
+        entity = self.entity_id(1)
+        refresh = asyncio.create_task(
+            self.hass.services.async_call(
+                "tricount", "update", target={"entity_id": entity}, blocking=True
+            )
+        )
+        expense = None
+        try:
+            assert await asyncio.to_thread(started.wait, 2)
+            refresh.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await refresh
+            assert not completed.is_set()
+            expense = asyncio.create_task(
+                self.hass.services.async_call(
+                    "tricount",
+                    "add_expense",
+                    {"description": "Test", "amount": 10},
+                    target={"entity_id": entity},
+                    blocking=True,
+                )
+            )
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(asyncio.shield(expense), 0.1)
+            self.add_expense.assert_not_called()
+        finally:
+            release.set()
+        await asyncio.wait_for(expense, 2)
         self.add_expense.assert_called_once()
 
     async def test_group_target_can_refresh_after_a_failed_update(self, caplog):
@@ -274,7 +424,7 @@ class TestEntityActions:
         errors = [
             record
             for record in caplog.records
-            if record.name == "custom_components.tricount.services"
+            if record.name == "custom_components.tricount.coordinator"
             and record.levelno == logging.ERROR
         ]
         assert len(errors) == 1
