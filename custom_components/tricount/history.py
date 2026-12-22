@@ -5,6 +5,7 @@ import logging
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from decimal import Decimal
+from functools import partial
 
 from homeassistant.components.recorder.models import (
     StatisticData,
@@ -13,6 +14,7 @@ from homeassistant.components.recorder.models import (
 )
 from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,
+    get_metadata,
     statistics_during_period,
 )
 from homeassistant.config_entries import ConfigEntry
@@ -21,6 +23,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.recorder import DATA_INSTANCE, get_instance
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
 from sqlalchemy.exc import SQLAlchemyError
 
 from .api import CategoryExpenses, GroupBalances
@@ -262,3 +265,104 @@ class ExpenseHistory:
             self.imported.get(key) != snapshot for key, (snapshot, _) in pending.items()
         ):
             raise RuntimeError("Recorder did not confirm imported Tricount statistics")
+
+
+class HistoryCleanup:
+    """Remove statistics and catalog data belonging only to deleted entries."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+        self._lock = asyncio.Lock()
+        self._store = Store[dict](
+            hass,
+            1,
+            f"{DOMAIN}.pending_history_cleanup",
+            private=True,
+            atomic_writes=True,
+        )
+
+    async def async_remove_entry(self, entry_id: str) -> None:
+        async with self._lock:
+            stored = await self._store.async_load() or {}
+            pending = set(stored.get("entries", [])) | {entry_id}
+            # Keep only the entry identifiers for retry if Recorder is offline.
+            await self._store.async_save({"entries": sorted(pending)})
+            await self._async_clear(pending)
+
+    async def async_retry_pending(self) -> None:
+        async with self._lock:
+            try:
+                stored = await self._store.async_load() or {}
+                await self._async_clear(set(stored.get("entries", [])))
+            except (
+                HomeAssistantError,
+                OSError,
+                RuntimeError,
+                TypeError,
+                ValueError,
+            ) as err:
+                _LOGGER.warning(
+                    "Could not load pending Tricount history cleanup (%s)",
+                    type(err).__name__,
+                )
+
+    async def _async_clear(self, pending: set[str]) -> None:
+        if not pending:
+            return
+        try:
+            for entry_id in pending:
+                await history_store(self.hass, entry_id).async_remove()
+            if DATA_INSTANCE not in self.hass.data:
+                _LOGGER.debug(
+                    "Deferring deleted Tricount statistics cleanup until Recorder is available"
+                )
+                return
+            recorder = get_instance(self.hass)
+            async with asyncio.timeout(_RECORDER_TIMEOUT):
+                await recorder.async_block_till_done()
+                metadata = await recorder.async_add_executor_job(
+                    partial(get_metadata, self.hass, statistic_source=DOMAIN)
+                )
+                if not isinstance(metadata, dict):
+                    raise RuntimeError("Recorder did not return statistics metadata")
+                prefixes = tuple(statistic_prefix(entry_id) for entry_id in pending)
+                ids = [key for key in metadata if key.startswith(prefixes)]
+                if ids:
+                    # The queue can be empty while Recorder is still clearing rows.
+                    cleared = asyncio.Event()
+                    recorder.async_clear_statistics(
+                        ids,
+                        on_done=partial(
+                            self.hass.loop.call_soon_threadsafe, cleared.set
+                        ),
+                    )
+                    await cleared.wait()
+                    remaining = await recorder.async_add_executor_job(
+                        partial(get_metadata, self.hass, statistic_ids=set(ids))
+                    )
+                    if not isinstance(remaining, dict) or remaining:
+                        raise RuntimeError(
+                            "Recorder did not remove the requested statistics"
+                        )
+            await self._store.async_remove()
+        except (
+            HomeAssistantError,
+            OSError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+            SQLAlchemyError,
+        ) as err:
+            _LOGGER.warning(
+                "Tricount history cleanup deferred (%s)", type(err).__name__
+            )
+
+
+_HISTORY_CLEANUP: HassKey[HistoryCleanup] = HassKey(f"{DOMAIN}_history_cleanup")
+
+
+def history_cleanup(hass: HomeAssistant) -> HistoryCleanup:
+    """Get the shared cleanup manager for all Tricount entries."""
+    if _HISTORY_CLEANUP not in hass.data:
+        hass.data[_HISTORY_CLEANUP] = HistoryCleanup(hass)
+    return hass.data[_HISTORY_CLEANUP]

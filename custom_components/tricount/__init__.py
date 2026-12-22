@@ -10,6 +10,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
 from .coordinator import TricountCoordinator
+from .history import history_cleanup
 from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -28,6 +29,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up the shared coordinator and participant sensors."""
     _LOGGER.debug("Setting up Tricount entry %s", entry.entry_id)
+    await history_cleanup(hass).async_retry_pending()
     coordinator = TricountCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
@@ -49,3 +51,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unloaded:
         _LOGGER.info("Unloaded Tricount entry %s", entry.entry_id)
     return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove the historical data generated for a deleted Tricount entry."""
+    if coordinator := getattr(entry, "runtime_data", None):
+        await coordinator.async_prepare_unload()
+    await history_cleanup(hass).async_remove_entry(entry.entry_id)

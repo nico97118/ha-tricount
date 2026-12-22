@@ -5,7 +5,7 @@ import logging
 import threading
 from datetime import timedelta
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import ANY, AsyncMock, Mock
 
 import pytest
 from homeassistant import loader
@@ -677,6 +677,69 @@ class TestEntityActions:
             lambda: get_metadata(self.hass, statistic_ids={statistic})
         )
         assert statistic in metadata
+
+    @pytest.mark.parametrize("hass", [True], indirect=True)
+    async def test_removing_entry_deletes_only_its_history_and_catalog(self):
+        first_sensor = await self._enable_expense_history(1)
+        second_sensor = await self._enable_expense_history(2)
+        first_statistic = self.hass.states.get(first_sensor).attributes[
+            "history_statistic_id"
+        ]
+        second_statistic = self.hass.states.get(second_sensor).attributes[
+            "history_statistic_id"
+        ]
+        first_store = Path(self.entries[1].runtime_data.expense_history.store.path)
+        second_store = Path(self.entries[2].runtime_data.expense_history.store.path)
+        recorder = get_instance(self.hass)
+        assert await asyncio.to_thread(first_store.is_file)
+        assert await asyncio.to_thread(second_store.is_file)
+
+        await self.hass.config_entries.async_remove(self.entries[1].entry_id)
+        await self.hass.async_block_till_done()
+        metadata = await recorder.async_add_executor_job(
+            lambda: get_metadata(
+                self.hass, statistic_ids={first_statistic, second_statistic}
+            )
+        )
+        assert first_statistic not in metadata
+        assert second_statistic in metadata
+        assert not await asyncio.to_thread(first_store.exists)
+        assert await asyncio.to_thread(second_store.is_file)
+        assert self.hass.states.get(first_sensor) is None
+        assert float(self.hass.states.get(second_sensor).state) == 4.25
+
+    async def test_removing_entry_defers_recorder_cleanup_if_unavailable(
+        self, monkeypatch
+    ):
+        expense_sensor = await self._enable_expense_history(1)
+        entry = self.entries[1]
+        statistic = self.hass.states.get(expense_sensor).attributes[
+            "history_statistic_id"
+        ]
+        other_statistic = history.statistic_id(self.entries[2], "groceries")
+        catalog = Path(entry.runtime_data.expense_history.store.path)
+        await self.hass.config_entries.async_remove(entry.entry_id)
+        assert not await asyncio.to_thread(catalog.exists)
+        manager = history.history_cleanup(self.hass)
+        assert await manager._store.async_load() == {"entries": [entry.entry_id]}
+
+        # Simulate a catalog left behind after a failed storage removal.
+        await history.history_store(self.hass, entry.entry_id).async_save({})
+        recorder = Mock()
+        recorder.async_block_till_done = AsyncMock()
+        recorder.async_clear_statistics.side_effect = lambda ids, *, on_done: on_done()
+        recorder.async_add_executor_job = AsyncMock(
+            side_effect=[{statistic: {}, other_statistic: {}}, {}]
+        )
+        with monkeypatch.context() as patch:
+            patch.setitem(self.hass.data, history.DATA_INSTANCE, recorder)
+            patch.setattr(history, "get_instance", Mock(return_value=recorder))
+            await manager.async_retry_pending()
+        recorder.async_clear_statistics.assert_called_once_with(
+            [statistic], on_done=ANY
+        )
+        assert not await asyncio.to_thread(catalog.exists)
+        assert await manager._store.async_load() is None
 
     async def test_expense_sensor_works_without_recorder(self):
         self.groups["tGroup1"].transactions = [

@@ -185,7 +185,7 @@ entities:
     name: Transport
 ```
 
-For a stacked cumulative view, use `chart_type: line-stack` and `stat_types: [sum]`. Mini-graph-card can display the category sensors themselves from the time they were created in Home Assistant. The imported statistics remain in Recorder when the expense sensor option is disabled and resume synchronization when the option is enabled again.
+For a stacked cumulative view, use `chart_type: line-stack` and `stat_types: [sum]`. Mini-graph-card can display the category sensors themselves from the time they were created in Home Assistant. The imported statistics remain in Recorder when the expense sensor option is disabled and resume synchronization when the option is enabled again. Removing a Tricount integration entry deletes its imported statistics and category catalog. If Recorder is unavailable, the statistics cleanup is retried during the next Tricount setup.
 
 ## Troubleshooting
 
