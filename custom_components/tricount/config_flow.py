@@ -55,6 +55,7 @@ class TricountConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 )
             }),
             errors=errors,
+            description_placeholders={"example_link": "https://tricount.com/tABC123xyz"},
         )
 
     async def async_step_payer(self, user_input=None):

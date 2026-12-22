@@ -1,6 +1,7 @@
 {
   "domain": "tricount",
   "name": "Tricount",
+  "categories": ["finance"],
   "codeowners": ["@nico97118"],
   "config_flow": true,
   "documentation": "https://github.com/nico97118/ha-tricount/blob/main/README.md",

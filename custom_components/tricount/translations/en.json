@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Connect a Tricount",
-        "description": "Open the group you want to connect in the Tricount app. Use its share or invite option, copy the group link (for example https://tricount.com/tABC123xyz), and paste it below. Home Assistant will identify the group and create its API access automatically. Account credentials are unnecessary.",
+        "description": "Open the group you want to connect in the Tricount app. Use its share or invite option, copy the group link (for example {example_link}), and paste it below. Home Assistant will identify the group and create its API access automatically. Account credentials are unnecessary.",
         "data": {"share_token": "Sharing link"}
       },
       "payer": {
@@ -61,16 +61,16 @@
     "sensor_types": {"options": {"balance": "Participant balance"}},
     "expense_category": {
       "options": {
-        "TRAVEL": "Accommodation",
-        "ENTERTAINMENT": "Entertainment",
-        "GROCERIES": "Groceries",
-        "HEALTHCARE": "Healthcare",
-        "INSURANCE": "Insurance",
-        "RENT_AND_UTILITIES": "Rent and utilities",
-        "FOOD_AND_DRINK": "Food and drink",
-        "SHOPPING": "Shopping",
-        "TRANSPORT": "Transport",
-        "OTHER": "Other"
+        "travel": "Accommodation",
+        "entertainment": "Entertainment",
+        "groceries": "Groceries",
+        "healthcare": "Healthcare",
+        "insurance": "Insurance",
+        "rent_and_utilities": "Rent and utilities",
+        "food_and_drink": "Food and drink",
+        "shopping": "Shopping",
+        "transport": "Transport",
+        "other": "Other"
       }
     }
   }

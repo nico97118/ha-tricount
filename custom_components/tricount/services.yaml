@@ -21,16 +21,16 @@ add_expense:
         select:
           translation_key: expense_category
           options:
-            - TRAVEL
-            - ENTERTAINMENT
-            - GROCERIES
-            - HEALTHCARE
-            - INSURANCE
-            - RENT_AND_UTILITIES
-            - FOOD_AND_DRINK
-            - SHOPPING
-            - TRANSPORT
-            - OTHER
+            - travel
+            - entertainment
+            - groceries
+            - healthcare
+            - insurance
+            - rent_and_utilities
+            - food_and_drink
+            - shopping
+            - transport
+            - other
     category_custom:
       selector:
         text:

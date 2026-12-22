@@ -1,5 +1,7 @@
 # Tricount for Home Assistant
 
+[![CI](https://github.com/nico97118/ha-tricount/actions/workflows/ci.yml/badge.svg)](https://github.com/nico97118/ha-tricount/actions/workflows/ci.yml)
+
 Custom integration for adding expenses to an existing Tricount from Home Assistant scripts and automations, and monitoring participant balances.
 
 <!-- ha-marketplace:exclude-start -->
@@ -44,14 +46,14 @@ data:
   config_entry_id: TRICOUNT_CONFIG_ENTRY_ID
   description: Groceries
   amount: 25.50
-  category: GROCERIES
+  category: groceries
 ```
 
 The configured default payer is used, and the expense is split equally among all active participants. The amount is expressed in the group's currency, with up to two decimal places.
 
 ### Categorization
 
-The form offers the ten standard Tricount categories. In YAML, their identifiers are `TRAVEL` (accommodation), `ENTERTAINMENT`, `GROCERIES`, `HEALTHCARE`, `INSURANCE`, `RENT_AND_UTILITIES`, `FOOD_AND_DRINK`, `SHOPPING`, `TRANSPORT`, and `OTHER`.
+The form offers the ten standard Tricount categories. In YAML, their identifiers are `travel` (accommodation), `entertainment`, `groceries`, `healthcare`, `insurance`, `rent_and_utilities`, `food_and_drink`, `shopping`, `transport`, and `other`. Uppercase identifiers are also accepted.
 
 To use a custom category, set `category_custom` to its label and emoji, for example `category_custom: "Electricity ⚡"`. The `category` and `category_custom` fields are optional and mutually exclusive.
 
@@ -104,3 +106,7 @@ data:
 The setup wizard uses the sharing link to retrieve the group and its participants. Home Assistant stores a separate Tricount installation identity for each group. When an expense is added, that identity joins the group, refreshes the participants, and sends a single expense creation request.
 
 The integration uses [tricount-api 0.1.6](https://pypi.org/project/tricount-api/0.1.6/), an unofficial Python library based on Tricount's internal application API. Changes to that API may affect the integration. If a network failure leaves the result of an expense creation uncertain, check Tricount before retrying to avoid duplicate expenses.
+
+## License
+
+This project is licensed under the [GNU General Public License version 3](LICENSE) (GPL-3.0-only).

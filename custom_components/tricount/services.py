@@ -32,7 +32,9 @@ ADD_EXPENSE_SCHEMA = vol.Schema({
     vol.Required("amount"): positive_amount,
     vol.Optional("payer"): vol.All(cv.string, vol.Length(min=1)),
     vol.Optional("beneficiaries"): vol.All([cv.string], vol.Length(min=1)),
-    vol.Exclusive("category", "expense_category"): vol.Coerce(Category),
+    vol.Exclusive("category", "expense_category"): vol.All(
+        cv.string, str.upper, vol.Coerce(Category)
+    ),
     vol.Exclusive("category_custom", "expense_category"): vol.All(
         cv.string, str.strip, vol.Length(min=1)
     ),
