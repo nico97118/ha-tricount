@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/nico97118/ha-tricount/compare/v0.2.0...v0.3.0) (2026-12-22)
+
+
+### Features
+
+* add Tricount integration branding ([3fe38a1](https://github.com/nico97118/ha-tricount/commit/3fe38a1c3eca8ab9eabc420a59cbfcc5c12078c3))
+* record confirmed expenses in Home Assistant activity ([e71d2b4](https://github.com/nico97118/ha-tricount/commit/e71d2b42dbf5a6203419b937f85df454089f7102))
+
 ## [0.2.0](https://github.com/nico97118/ha-tricount/compare/v0.1.0...v0.2.0) (2026-12-22)
 
 
