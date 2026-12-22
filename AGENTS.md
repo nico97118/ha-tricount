@@ -14,7 +14,7 @@ All integration code lives in `custom_components/tricount/`.
 | --- | --- |
 | `__init__.py` | Register actions, set up and unload configuration entries, initialize one coordinator per Tricount, and forward setup to the sensor platform. |
 | `config_flow.py` | Validate a sharing link, discover the group, prevent duplicate configuration, select the default payer, and configure optional sensor types. |
-| `api.py` | Encapsulate synchronous Tricount client operations, authentication, participant resolution, balance calculation, category expense aggregation, expense creation, currency conversion, and exact minor-unit allocation. |
+| `api.py` | Encapsulate synchronous Tricount client operations, authentication, participant resolution, balance calculation, category expense aggregation, expense creation, currency conversion, and exact minor-unit allocation. Reject inconsistent ledgers. |
 | `coordinator.py` | Own each entry's API credentials and shared group data, serialize refreshes and expense writes, persist authentication changes, and handle refresh failures. |
 | `sensor.py` | Create the group status sensor and optional participant balance and category expense sensors, discover new participants and categories, and maintain stable entity identifiers. |
 | `history.py` | Import daily cumulative expenses through Recorder's external statistics API and preserve the category catalog and earliest imported date for historical reconciliation. |

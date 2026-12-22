@@ -2,6 +2,7 @@
 
 from decimal import Decimal
 
+import pytest
 from tricount import (
     Allocation,
     Amount,
@@ -12,7 +13,7 @@ from tricount import (
     Tricount,
 )
 
-from custom_components.tricount.api import calculate_balances
+from custom_components.tricount.api import InvalidLedger, calculate_balances
 
 
 def transaction(
@@ -70,3 +71,50 @@ def test_expenses_income_and_reimbursements_keep_homonyms_distinct():
     assert balances.currency == "EUR"
     assert balances.participants["alice"].amount == Decimal("2.10")
     assert balances.participants["bob"].amount == Decimal("-2.10")
+
+
+@pytest.mark.parametrize(
+    ("invalid_transaction", "message"),
+    [
+        (transaction("missing", "-10", [("alice", "-10")]), "owner is missing"),
+        (
+            transaction("alice", "-10", [("missing", "-10")]),
+            "unknown Tricount participant",
+        ),
+        (
+            transaction("alice", "-10", [("alice", "-5"), ("bob", "-4")]),
+            "allocations do not match",
+        ),
+        (transaction("alice", "-10", [("alice", "-11")]), "allocations do not match"),
+        (transaction("alice", "-10", []), "allocations do not match"),
+    ],
+)
+def test_inconsistent_transactions_cannot_produce_a_balance(
+    invalid_transaction, message
+):
+    group = Tricount(
+        id=1,
+        uuid="group",
+        title="Test",
+        description="",
+        currency="EUR",
+        public_identifier_token="tTest",
+        members=[Member(1, "alice", "Alice"), Member(2, "bob", "Bob")],
+        transactions=[invalid_transaction],
+    )
+    with pytest.raises(InvalidLedger, match=message):
+        calculate_balances(group)
+
+
+def test_duplicate_member_identifiers_are_rejected():
+    group = Tricount(
+        id=1,
+        uuid="group",
+        title="Test",
+        description="",
+        currency="EUR",
+        public_identifier_token="tTest",
+        members=[Member(1, "same", "Alice"), Member(2, "same", "Bob")],
+    )
+    with pytest.raises(InvalidLedger, match="duplicate participant"):
+        calculate_balances(group)

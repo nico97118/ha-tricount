@@ -16,7 +16,7 @@ The default pytest configuration excludes the tests marked `live`. The tests use
 
 | Test file | Coverage |
 | --- | --- |
-| [test_balances.py](tests/test_balances.py) | Expenses, income, reimbursements, inactive transactions, and participants with identical names. |
+| [test_balances.py](tests/test_balances.py) | Expenses, income, reimbursements, inactive transactions, and participants with identical names, and rejection of inconsistent ledgers. |
 | [test_credentials.py](tests/test_credentials.py) | Persistence of authentication tokens, replacement of legacy credentials, and safe credential renewal logs. |
 | [test_entity_actions.py](tests/test_entity_actions.py) | Initial configuration and options for balance and expense sensors, native Home Assistant action targeting, refresh recovery, sanitized diagnostic logs, and historical statistics reconciliation against a real temporary Recorder database. |
 | [test_expenses.py](tests/test_expenses.py) | Category totals, date grouping, custom category identity, cumulative statistics, and local date alignment. |

@@ -196,6 +196,45 @@ class TestEntityActions:
         assert len(recovered) == 1
         assert "confidential-share-token" not in caplog.text
 
+    async def test_invalid_ledger_preserves_previous_data_and_marks_sensors_unavailable(
+        self,
+    ):
+        entry = self.entries[1]
+        previous = entry.runtime_data.data
+        group = self.groups["tGroup1"]
+        group.transactions = [
+            Transaction(
+                id=1,
+                uuid="expense",
+                description="Test",
+                amount=Amount("-10", "EUR"),
+                membership_uuid_owner="member-1",
+                allocations=[Allocation("missing", Amount("-10", "EUR"))],
+                date=dt_util.now().date().isoformat(),
+                category="GROCERIES",
+            )
+        ]
+        target = {"entity_id": self.entity_id(1)}
+        with pytest.raises(HomeAssistantError):
+            await self.hass.services.async_call(
+                "tricount", "update", target=target, blocking=True
+            )
+        assert entry.runtime_data.data is previous
+        assert self.hass.states.get(self.entity_id(1)).state == "offline"
+        assert (
+            self.hass.states.get(self.entity_id(1, "member-1_balance")).state
+            == "unavailable"
+        )
+
+        group.transactions[0].allocations = [
+            Allocation("member-1", Amount("-10", "EUR"))
+        ]
+        await self.hass.services.async_call(
+            "tricount", "update", target=target, blocking=True
+        )
+        assert self.hass.states.get(self.entity_id(1)).state == "active"
+        assert self.hass.states.get(self.entity_id(1, "member-1_balance")).state == "0"
+
     async def test_reference_currency_is_discovered_for_each_group(self):
         self.groups["tGroup2"].currency = "GBP"
         await self.hass.services.async_call(

@@ -11,7 +11,7 @@ from requests.exceptions import RequestException
 
 from tricount import Credentials, CredentialsNotReusableError
 
-from .api import GroupBalances, describe_api_error, fetch_balances
+from .api import GroupBalances, InvalidLedger, describe_api_error, fetch_balances
 from .const import (
     CONF_SENSOR_TYPES,
     CONF_SHARE_TOKEN,
@@ -69,6 +69,8 @@ class TricountCoordinator(DataUpdateCoordinator[GroupBalances]):
                     balances = await self.hass.async_add_executor_job(
                         fetch_balances, self.credentials, self.token
                     )
+            except InvalidLedger as err:
+                raise UpdateFailed(str(err)) from None
             except (
                 RequestException,
                 RuntimeError,

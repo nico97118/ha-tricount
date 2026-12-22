@@ -2,7 +2,6 @@
 
 import logging
 import re
-from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -71,6 +70,10 @@ def describe_api_error(error: Exception) -> str:
 
 class InvalidExpense(ValueError):
     """The group or expense cannot be used with the supplied parameters."""
+
+
+class InvalidLedger(ValueError):
+    """Tricount returned inconsistent financial data."""
 
 
 @dataclass(frozen=True)
@@ -160,7 +163,12 @@ def fetch_group(token: str) -> tuple[Credentials, Tricount]:
 
 def calculate_balances(group: Tricount) -> GroupBalances:
     """Compute each participant's balance using exact, group-currency amounts."""
-    balances: defaultdict[str, Decimal] = defaultdict(Decimal)
+    members = {member.uuid: member for member in group.members}
+    if not all(members) or len(members) != len(group.members):
+        raise InvalidLedger(
+            "Tricount returned missing or duplicate participant identifiers"
+        )
+    balances = dict.fromkeys(members, Decimal(0))
     expenses: dict[str, CategoryExpenses] = {}
     for transaction in group.transactions:
         if transaction.status != TransactionStatus.ACTIVE:
@@ -181,15 +189,22 @@ def calculate_balances(group: Tricount) -> GroupBalances:
         # the person receiving it. Normal expenses credit the person paying.
         direction = -1 if transaction.transaction_type == TransactionType.INCOME else 1
         owner = transaction.membership_uuid_owner
-        if not owner:
-            raise ValueError("Transaction has no owner")
-        balances[owner] += direction * amount
-        for allocation in transaction.allocations:
-            if not allocation.membership_uuid:
-                raise ValueError("Allocation has no participant")
-            balances[allocation.membership_uuid] -= direction * balance_amount(
-                allocation.amount, group.currency
+        if owner not in members:
+            raise InvalidLedger(
+                "Transaction owner is missing from the Tricount participants"
             )
+        balances[owner] += direction * amount
+        allocated = Decimal(0)
+        for allocation in transaction.allocations:
+            if allocation.membership_uuid not in members:
+                raise InvalidLedger(
+                    "Allocation refers to an unknown Tricount participant"
+                )
+            share = balance_amount(allocation.amount, group.currency)
+            allocated += share
+            balances[allocation.membership_uuid] -= direction * share
+        if allocated != amount:
+            raise InvalidLedger("Transaction allocations do not match its total")
 
     return GroupBalances(
         currency=group.currency,
@@ -228,7 +243,7 @@ def balance_amount(amount: Amount, currency: str) -> Decimal:
     """Read an amount in the group currency without losing precision."""
     value = Decimal(amount.value)
     if not value.is_finite() or amount.currency != currency:
-        raise ValueError("Invalid transaction amount or currency")
+        raise InvalidLedger("Invalid transaction amount or currency")
     return abs(value)
 
 
