@@ -33,8 +33,9 @@
   "services": {
     "add_expense": {
       "name": "Add expense",
-      "description": "Add an expense to a configured Tricount.",
+      "description": "Add an expense to one configured Tricount.",
       "fields": {
+        "device_id": {"name": "Tricount", "description": "The Tricount device in which to record the expense."},
         "description": {"name": "Description", "description": "What was purchased."},
         "amount": {"name": "Amount", "description": "Total in the expense currency."},
         "currency": {"name": "Currency", "description": "Optional three-letter currency code, for example USD. Defaults to the Tricount's reference currency."},
@@ -45,10 +46,15 @@
     },
     "update": {
       "name": "Refresh Tricount",
-      "description": "Refresh the selected Tricount and its participant balance sensors immediately."
+      "description": "Refresh the selected Tricount groups and all their sensors immediately.",
+      "fields": {
+        "device_id": {"name": "Tricounts", "description": "Select one or more Tricount devices to refresh."}
+      }
     }
   },
   "exceptions": {
+    "single_expense_target": {"message": "Select exactly one Tricount device to add an expense."},
+    "invalid_device_target": {"message": "Select a configured Tricount device."},
     "invalid_expense": {"message": "The expense details are invalid."},
     "invalid_participant": {"message": "The participant is unknown, inactive or ambiguous."},
     "invalid_beneficiaries": {"message": "Select at least one beneficiary without duplicates."},

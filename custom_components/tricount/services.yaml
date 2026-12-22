@@ -1,10 +1,10 @@
 add_expense:
-  target:
-    entity:
-      integration: tricount
-      domain: sensor
-      device_class: enum
   fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: tricount
     description:
       required: true
       selector:
@@ -43,8 +43,10 @@ add_expense:
         text:
           multiple: true
 update:
-  target:
-    entity:
-      integration: tricount
-      domain: sensor
-      device_class: enum
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: tricount
+          multiple: true

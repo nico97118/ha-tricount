@@ -13,14 +13,14 @@ import yaml
 from tricount import Category, Credentials, Member, Tricount
 
 from custom_components.tricount import api
-from custom_components.tricount.services import ADD_EXPENSE_SCHEMA
+from custom_components.tricount.services import ADD_EXPENSE_SCHEMA, UPDATE_SCHEMA
 
 INTEGRATION = Path(__file__).resolve().parents[1] / "custom_components" / "tricount"
 
 
 @pytest.fixture
 def expense():
-    return {"entity_id": "sensor.household", "description": "Groceries", "amount": 10}
+    return {"device_id": "household-device", "description": "Groceries", "amount": 10}
 
 
 @pytest.fixture
@@ -128,6 +128,8 @@ def test_action_errors_have_english_and_french_translations():
         "exceptions"
     ]
     keys = {
+        "single_expense_target",
+        "invalid_device_target",
         "invalid_expense",
         "invalid_participant",
         "invalid_beneficiaries",
@@ -160,9 +162,29 @@ def test_expense_requires_a_target():
 
 
 @pytest.mark.parametrize("action", ["add_expense", "update"])
-def test_actions_target_group_status_sensors(service_definitions, action):
-    assert service_definitions[action]["target"]["entity"] == {
-        "integration": "tricount",
-        "domain": "sensor",
-        "device_class": "enum",
-    }
+def test_actions_select_tricount_devices(service_definitions, action):
+    definition = service_definitions[action]
+    assert "target" not in definition
+    field = definition["fields"]["device_id"]
+    assert field["required"] is True
+    selector = field["selector"]["device"]
+    assert selector["integration"] == "tricount"
+    assert selector.get("multiple", False) == (action == "update")
+
+
+@pytest.mark.parametrize(
+    "schema,data",
+    [(ADD_EXPENSE_SCHEMA, {"description": "Test", "amount": 10}), (UPDATE_SCHEMA, {})],
+)
+@pytest.mark.parametrize(
+    "target",
+    [
+        {},
+        {"device_id": []},
+        {"device_id": "device", "entity_id": "sensor.household"},
+        {"area_id": "kitchen"},
+    ],
+)
+def test_device_schemas_reject_missing_or_non_device_targets(schema, data, target):
+    with pytest.raises(probatio.Invalid):
+        schema({**data, **target})

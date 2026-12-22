@@ -71,18 +71,17 @@ Participants are discovered automatically, including members added after setup.
 
 | Action | Description |
 | --- | --- |
-| `tricount.add_expense` | Add a categorized expense to the selected Tricount entity. |
-| `tricount.update` | Immediately refresh the selected Tricount and its participant sensors. |
+| `tricount.add_expense` | Add a categorized expense to the selected Tricount device. |
+| `tricount.update` | Immediately refresh the selected Tricount devices and all their sensors. |
 
 ### Add an expense
 
-In **Developer tools > Actions**, select **Tricount: Add expense**. Choose the group status sensor as the action target, then enter the description and amount. The form also generates the YAML for use in an automation. For a group named Household, the entity ID may be `sensor.household`.
+In **Developer tools > Actions**, select **Tricount: Add expense**. Select the Tricount device by its group name, then enter the description and amount. The form generates the YAML for use in an automation, including the Home Assistant device ID.
 
 ```yaml
 action: tricount.add_expense
-target:
-  entity_id: sensor.household
 data:
+  device_id: TRICOUNT_DEVICE_ID
   description: Groceries
   amount: 25.50
   category: groceries
@@ -98,9 +97,8 @@ To record an expense in another currency, supply its three-letter ISO 4217 curre
 
 ```yaml
 action: tricount.add_expense
-target:
-  entity_id: sensor.household
 data:
+  device_id: TRICOUNT_DEVICE_ID
   description: Taxi
   amount: 25.50
   currency: USD
@@ -121,9 +119,8 @@ You can also override the default payer and limit the expense to selected benefi
 
 ```yaml
 action: tricount.add_expense
-target:
-  entity_id: sensor.household
 data:
+  device_id: TRICOUNT_DEVICE_ID
   description: Electric vehicle charging
   amount: "{{ states('sensor.charging_cost') | float }}"
   category: "EV charging ⚡"
@@ -134,7 +131,7 @@ data:
 response_variable: expense
 ```
 
-Names must exactly match their names in Tricount. If participants share the same name, you can use their unique participant UUIDs. If `response_variable` is provided, the response contains the transaction ID and the group's reference currency for each targeted entity, for example `expense['sensor.household']['transaction_id']`.
+Names must exactly match their names in Tricount. If participants share the same name, you can use their unique participant UUIDs. If `response_variable` is provided, the response contains the transaction ID and the group's reference currency keyed by the selected device ID, for example `expense['TRICOUNT_DEVICE_ID']['transaction_id']`.
 
 ### Refresh balances on demand
 
@@ -142,13 +139,13 @@ This action immediately refreshes all sensors for the selected Tricount from Dev
 
 ```yaml
 action: tricount.update
-target:
-  entity_id: sensor.household
+data:
+  device_id: TRICOUNT_DEVICE_ID
 ```
 
 ## Entities and usage
 
-Each configured group always has a Tricount status sensor. Its entity name is based on the group's name and its state indicates whether the group is active, archived, or offline. Select this entity when adding an expense or refreshing the group. If multiple Tricount entities are selected, the action runs once per group. Existing automations using `config_entry_id` must be updated to target the group entity.
+Each configured group is registered as a Home Assistant service device containing its sensors. The status sensor indicates whether the group is active, archived, or offline. `tricount.add_expense` requires exactly one Tricount device. To add expenses to several groups, call the action once per group. `tricount.update` supports one or more devices. Both actions work independently of the enabled sensors. Existing automations using `entity_id` or `config_entry_id` must be updated to use the device ID. The expense response is also keyed by device ID.
 
 By default, the integration creates a monetary `sensor` entity for every known participant in each Tricount, including previously configured groups. The sensors are grouped under the Tricount name in Home Assistant and use the group's currency.
 

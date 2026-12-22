@@ -7,6 +7,7 @@ from datetime import timedelta
 from pathlib import Path
 from unittest.mock import ANY, AsyncMock, Mock
 
+import probatio
 import pytest
 from homeassistant import loader
 from homeassistant.bootstrap import async_load_base_functionality
@@ -16,8 +17,13 @@ from homeassistant.components.recorder.statistics import (
     statistics_during_period,
 )
 from homeassistant.config_entries import ConfigEntries
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.recorder import async_initialize_recorder
 from homeassistant.setup import async_setup_component
@@ -111,6 +117,13 @@ class TestEntityActions:
         assert entity_id is not None
         return entity_id
 
+    def device_id(self, number):
+        devices = dr.async_entries_for_config_entry(
+            dr.async_get(self.hass), self.entries[number].entry_id
+        )
+        assert len(devices) == 1
+        return devices[0].id
+
     async def _enable_expense_history(self, number):
         group = self.groups[f"tGroup{number}"]
         group.transactions = [
@@ -152,11 +165,13 @@ class TestEntityActions:
                 "category": "Food 🥐",
                 "currency": "usd",
             },
-            target={"entity_id": second},
+            target={"device_id": self.device_id(2)},
             blocking=True,
             return_response=True,
         )
-        assert response == {second: {"transaction_id": 42, "currency": "EUR"}}
+        assert response == {
+            self.device_id(2): {"transaction_id": 42, "currency": "EUR"}
+        }
         self.add_expense.assert_called_once()
         assert self.add_expense.call_args.args[1] == "tGroup2"
         expense = self.add_expense.call_args.args[2]
@@ -170,15 +185,174 @@ class TestEntityActions:
         assert "Groceries" not in caplog.text
         assert "Food 🥐" not in caplog.text
 
-        with pytest.raises(HomeAssistantError):
+    @pytest.mark.parametrize("action", ["add_expense", "update"])
+    @pytest.mark.parametrize("suffix", ["group", "member-1_balance"])
+    async def test_entity_targets_are_rejected(self, action, suffix):
+        self.fetch_balances.reset_mock()
+        data = {"description": "Test", "amount": 10} if action == "add_expense" else {}
+        with pytest.raises(probatio.Invalid):
+            await self.hass.services.async_call(
+                "tricount",
+                action,
+                data,
+                target={"entity_id": self.entity_id(1, suffix)},
+                blocking=True,
+            )
+        self.add_expense.assert_not_called()
+        self.fetch_balances.assert_not_called()
+
+    async def test_expense_requires_one_device_before_any_write(self):
+        with pytest.raises(ServiceValidationError) as error:
             await self.hass.services.async_call(
                 "tricount",
                 "add_expense",
-                {"description": "Wrong target", "amount": 10},
-                target={"entity_id": self.entity_id(1, "member-1_balance")},
+                {"description": "Test", "amount": 10},
+                target={"device_id": [self.device_id(1), self.device_id(2)]},
+                blocking=True,
+                return_response=True,
+            )
+        assert error.value.translation_domain == "tricount"
+        assert error.value.translation_key == "single_expense_target"
+        self.add_expense.assert_not_called()
+
+    async def test_device_targets_with_optional_sensors(self):
+        category = await self._enable_expense_history(1)
+        device = self.device_id(1)
+        assert device != self.device_id(2)
+        for entity in (
+            self.entity_id(1),
+            self.entity_id(1, "member-1_balance"),
+            category,
+        ):
+            assert self.registry.async_get(entity).device_id == device
+        await self.hass.services.async_call(
+            "tricount",
+            "add_expense",
+            {"device_id": device, "description": "Test", "amount": 10},
+            blocking=True,
+        )
+        self.add_expense.assert_called_once()
+        assert self.add_expense.call_args.args[1] == "tGroup1"
+        self.fetch_balances.reset_mock()
+        await self.hass.services.async_call(
+            "tricount",
+            "update",
+            {"device_id": [device, self.device_id(2), device]},
+            blocking=True,
+        )
+        assert sorted(call.args[1] for call in self.fetch_balances.call_args_list) == [
+            "tGroup1",
+            "tGroup2",
+        ]
+
+    async def test_device_actions_when_status_sensor_disabled(self):
+        device = self.device_id(1)
+        status = self.entity_id(1)
+        flow = await self.hass.config_entries.options.async_init(
+            self.entries[1].entry_id
+        )
+        await self.hass.config_entries.options.async_configure(
+            flow["flow_id"], {"sensor_types": []}
+        )
+        await self.hass.async_block_till_done()
+        self.registry.async_update_entity(
+            status, disabled_by=er.RegistryEntryDisabler.USER
+        )
+        assert await self.hass.config_entries.async_reload(self.entries[1].entry_id)
+        await self.hass.async_block_till_done()
+        assert self.hass.states.get(status) is None
+        assert self.device_id(1) == device
+        self.fetch_balances.reset_mock()
+        await self.hass.services.async_call(
+            "tricount", "update", {"device_id": device}, blocking=True
+        )
+        self.fetch_balances.assert_called_once()
+        await self.hass.services.async_call(
+            "tricount",
+            "add_expense",
+            {"device_id": device, "description": "Test", "amount": 10},
+            blocking=True,
+        )
+        self.add_expense.assert_called_once()
+
+    @pytest.mark.parametrize("action", ["add_expense", "update"])
+    async def test_unknown_device_rejected(self, action):
+        self.fetch_balances.reset_mock()
+        data = {"description": "Test", "amount": 10} if action == "add_expense" else {}
+        with pytest.raises(ServiceValidationError) as error:
+            await self.hass.services.async_call(
+                "tricount",
+                action,
+                data,
+                target={"device_id": "unknown-device"},
                 blocking=True,
             )
-        self.add_expense.assert_called_once()
+        assert error.value.translation_key == "invalid_device_target"
+        self.add_expense.assert_not_called()
+        self.fetch_balances.assert_not_called()
+
+    async def test_invalid_device_in_update_prevents_all_refreshes(self):
+        self.fetch_balances.reset_mock()
+        unrelated = dr.async_get(self.hass).async_get_or_create(
+            config_entry_id=self.entries[2].entry_id,
+            identifiers={("other", "device")},
+            name="Other device",
+        )
+        with pytest.raises(ServiceValidationError) as error:
+            await self.hass.services.async_call(
+                "tricount",
+                "update",
+                {"device_id": [self.device_id(1), unrelated.id]},
+                blocking=True,
+            )
+        assert error.value.translation_key == "invalid_device_target"
+        self.fetch_balances.assert_not_called()
+
+    @pytest.mark.parametrize("action", ["add_expense", "update"])
+    async def test_device_action_rejects_unloaded_entry(self, action):
+        device = self.device_id(1)
+        assert await self.hass.config_entries.async_unload(self.entries[1].entry_id)
+        self.fetch_balances.reset_mock()
+        data = {"description": "Test", "amount": 10} if action == "add_expense" else {}
+        with pytest.raises(ServiceValidationError) as error:
+            await self.hass.services.async_call(
+                "tricount",
+                action,
+                {**data, "device_id": device},
+                blocking=True,
+            )
+        assert error.value.translation_key == "service_config_entry_not_loaded"
+        self.add_expense.assert_not_called()
+        self.fetch_balances.assert_not_called()
+
+    @pytest.mark.parametrize("action", ["add_expense", "update"])
+    async def test_device_action_preserves_control_permissions(
+        self, action, monkeypatch
+    ):
+        user = Mock(is_admin=False)
+        user.permissions.access_all_entities.return_value = False
+        user.permissions.check_entity.return_value = False
+        monkeypatch.setattr(
+            self.hass,
+            "auth",
+            Mock(async_get_user=AsyncMock(return_value=user)),
+            raising=False,
+        )
+        self.fetch_balances.reset_mock()
+        data = {"description": "Test", "amount": 10} if action == "add_expense" else {}
+        with pytest.raises(Unauthorized):
+            await self.hass.services.async_call(
+                "tricount",
+                action,
+                {**data, "device_id": self.device_id(1)},
+                blocking=True,
+                context=Context(user_id="restricted-user"),
+            )
+        user.permissions.check_entity.assert_called_once_with(
+            self.entity_id(1), "control"
+        )
+        self.add_expense.assert_not_called()
+        self.fetch_balances.assert_not_called()
 
     def _block_expense_write(self):
         """Hold an executor write open until the test releases it."""
@@ -208,13 +382,12 @@ class TestEntityActions:
 
     async def test_cancelled_expense_keeps_write_owned_until_completion(self):
         started, release, completed = self._block_expense_write()
-        entity = self.entity_id(1)
         action = asyncio.create_task(
             self.hass.services.async_call(
                 "tricount",
                 "add_expense",
                 {"description": "Test", "amount": 10},
-                target={"entity_id": entity},
+                target={"device_id": self.device_id(1)},
                 blocking=True,
             )
         )
@@ -229,7 +402,7 @@ class TestEntityActions:
                 self.hass.services.async_call(
                     "tricount",
                     "update",
-                    target={"entity_id": entity},
+                    target={"device_id": self.device_id(1)},
                     blocking=True,
                 )
             )
@@ -247,13 +420,12 @@ class TestEntityActions:
         started, release, completed = self._block_expense_write()
         entry = self.entries[1]
         old_coordinator = entry.runtime_data
-        entity = self.entity_id(1)
         action = asyncio.create_task(
             self.hass.services.async_call(
                 "tricount",
                 "add_expense",
                 {"description": "Test", "amount": 10},
-                target={"entity_id": entity},
+                target={"device_id": self.device_id(1)},
                 blocking=True,
             )
         )
@@ -271,7 +443,7 @@ class TestEntityActions:
                     "tricount",
                     "add_expense",
                     {"description": "Another", "amount": 10},
-                    target={"entity_id": entity},
+                    target={"device_id": self.device_id(1)},
                     blocking=True,
                 )
             assert error.value.translation_key == "entry_unloading"
@@ -298,10 +470,12 @@ class TestEntityActions:
             return fetch_balances(credentials, token)
 
         self.fetch_balances.side_effect = fetch
-        entity = self.entity_id(1)
         refresh = asyncio.create_task(
             self.hass.services.async_call(
-                "tricount", "update", target={"entity_id": entity}, blocking=True
+                "tricount",
+                "update",
+                target={"device_id": self.device_id(1)},
+                blocking=True,
             )
         )
         expense = None
@@ -316,7 +490,7 @@ class TestEntityActions:
                     "tricount",
                     "add_expense",
                     {"description": "Test", "amount": 10},
-                    target={"entity_id": entity},
+                    target={"device_id": self.device_id(1)},
                     blocking=True,
                 )
             )
@@ -342,7 +516,7 @@ class TestEntityActions:
                 await self.hass.services.async_call(
                     "tricount",
                     "update",
-                    target={"entity_id": group_entity},
+                    target={"device_id": self.device_id(1)},
                     blocking=True,
                 )
         assert self.hass.states.get(group_entity).state == "offline"
@@ -352,7 +526,7 @@ class TestEntityActions:
             lambda credentials, token: api.calculate_balances(self.groups[token])
         )
         await self.hass.services.async_call(
-            "tricount", "update", target={"entity_id": group_entity}, blocking=True
+            "tricount", "update", target={"device_id": self.device_id(1)}, blocking=True
         )
         assert self.hass.states.get(group_entity).state == "active"
         assert self.hass.states.get(participant).state == "0"
@@ -391,7 +565,7 @@ class TestEntityActions:
                 category="GROCERIES",
             )
         ]
-        target = {"entity_id": self.entity_id(1)}
+        target = {"device_id": self.device_id(1)}
         with pytest.raises(HomeAssistantError) as error:
             await self.hass.services.async_call(
                 "tricount", "update", target=target, blocking=True
@@ -416,7 +590,7 @@ class TestEntityActions:
     async def test_reference_currency_is_discovered_for_each_group(self):
         self.groups["tGroup2"].currency = "GBP"
         await self.hass.services.async_call(
-            "tricount", "update", target={"entity_id": self.entity_id(2)}, blocking=True
+            "tricount", "update", target={"device_id": self.device_id(2)}, blocking=True
         )
         assert self.hass.states.get(self.entity_id(1)).attributes["currency"] == "EUR"
         assert self.hass.states.get(self.entity_id(2)).attributes["currency"] == "GBP"
@@ -441,7 +615,7 @@ class TestEntityActions:
                 "tricount",
                 "add_expense",
                 {"description": "Private expense description", "amount": 10},
-                target={"entity_id": self.entity_id(1)},
+                target={"device_id": self.device_id(1)},
                 blocking=True,
             )
         self.add_expense.assert_called_once()
@@ -471,7 +645,7 @@ class TestEntityActions:
                 "tricount",
                 "add_expense",
                 {"description": "Test", "amount": 1.5, "currency": "JPY"},
-                target={"entity_id": self.entity_id(1)},
+                target={"device_id": self.device_id(1)},
                 blocking=True,
             )
         assert error.value.translation_domain == "tricount"
@@ -551,7 +725,10 @@ class TestEntityActions:
 
         async def refresh():
             await self.hass.services.async_call(
-                "tricount", "update", target={"entity_id": group_entity}, blocking=True
+                "tricount",
+                "update",
+                target={"device_id": self.device_id(1)},
+                blocking=True,
             )
             await self.hass.async_block_till_done()
             await recorder.async_block_till_done()
@@ -649,7 +826,7 @@ class TestEntityActions:
         assert expense_history.failed
         assert not expense_history.imported
         assert float(self.hass.states.get(expense_sensor).state) == 4.25
-        target = {"entity_id": self.entity_id(1)}
+        target = {"device_id": self.device_id(1)}
         await self.hass.services.async_call(
             "tricount", "update", target=target, blocking=True
         )

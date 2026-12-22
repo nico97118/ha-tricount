@@ -102,7 +102,7 @@ async def async_setup_entry(
 
 
 class TricountSensor(CoordinatorEntity[TricountCoordinator], SensorEntity):
-    """Represent the configured Tricount and provide an action target."""
+    """Represent the status of the configured Tricount."""
 
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_has_entity_name = True
@@ -122,7 +122,7 @@ class TricountSensor(CoordinatorEntity[TricountCoordinator], SensorEntity):
 
     @property
     def available(self) -> bool:
-        """Keep the group available as an action target during a failed update."""
+        """Expose offline status during a failed update."""
         return True
 
     @property

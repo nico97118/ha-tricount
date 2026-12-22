@@ -33,8 +33,9 @@
   "services": {
     "add_expense": {
       "name": "Ajouter une dépense",
-      "description": "Enregistrer une dépense dans un Tricount configuré.",
+      "description": "Enregistrer une dépense dans un seul Tricount configuré.",
       "fields": {
+        "device_id": {"name": "Tricount", "description": "Le Tricount dans lequel enregistrer la dépense."},
         "description": {"name": "Libellé", "description": "Motif de la dépense."},
         "amount": {"name": "Montant", "description": "Montant total dans la devise de la dépense."},
         "currency": {"name": "Devise", "description": "Code de devise facultatif à trois lettres, par exemple USD. Utilise par défaut la devise de référence du Tricount."},
@@ -45,10 +46,15 @@
     },
     "update": {
       "name": "Actualiser le Tricount",
-      "description": "Actualiser immédiatement le Tricount sélectionné et les capteurs de solde de ses participants."
+      "description": "Actualiser immédiatement les Tricounts sélectionnés et tous leurs capteurs.",
+      "fields": {
+        "device_id": {"name": "Tricounts", "description": "Sélectionnez un ou plusieurs appareils Tricount à actualiser."}
+      }
     }
   },
   "exceptions": {
+    "single_expense_target": {"message": "Sélectionnez un seul appareil Tricount pour ajouter une dépense."},
+    "invalid_device_target": {"message": "Sélectionnez un appareil Tricount configuré."},
     "invalid_expense": {"message": "Les informations de la dépense sont invalides."},
     "invalid_participant": {"message": "Le participant est inconnu, inactif ou ambigu."},
     "invalid_beneficiaries": {"message": "Sélectionnez au moins un bénéficiaire sans doublon."},

@@ -14,7 +14,7 @@ from custom_components.tricount.services import ADD_EXPENSE_SCHEMA
 
 @pytest.fixture
 def expense():
-    return {"entity_id": "sensor.test", "description": "Test", "amount": 10}
+    return {"device_id": "test-device", "description": "Test", "amount": 10}
 
 
 @pytest.mark.parametrize("currency", ["usd", " USD ", "USD"])
