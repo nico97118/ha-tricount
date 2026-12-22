@@ -18,6 +18,7 @@ Custom integration for adding expenses to an existing Tricount from Home Assista
 
 - Connect multiple Tricount groups using their sharing links through the setup wizard.
 - Add categorized expenses from Home Assistant actions, scripts, and automations.
+- Record expenses in the Tricount's reference currency or a foreign currency using Tricount's exchange rates.
 - Select the payer and beneficiaries, with equal splitting of the expense.
 - Create a group status sensor as the action target and monetary balance sensors for each participant automatically.
 - Optionally create cumulative expense sensors for standard and custom categories, with historical daily expenses imported into Home Assistant statistics.
@@ -87,7 +88,26 @@ data:
   category: groceries
 ```
 
-The configured default payer is used, and the expense is split equally among all active participants. The amount is expressed in the group's currency, with up to two decimal places.
+The configured default payer is used, and the expense is split equally among all active participants. By default, the amount is expressed in the group's reference currency.
+
+#### Currency
+
+Tricount determines the reference currency of each group. Home Assistant discovers it during setup, displays it in the wizard, and exposes it through the group sensor's `currency` attribute. Balance sensors and category expense statistics always use this reference currency.
+
+To record an expense in another currency, supply its three-letter ISO 4217 currency code in `currency`.
+
+```yaml
+action: tricount.add_expense
+target:
+  entity_id: sensor.household
+data:
+  description: Taxi
+  amount: 25.50
+  currency: USD
+  category: transport
+```
+
+The integration fetches the exchange rate from Tricount, records the original amount and the converted amount, and distributes the remaining minor units so the participant allocations sum to the exact totals in both currencies. Enter an amount valid for the selected currency's decimal precision. If no exchange rate is available, the expense cannot be created.
 
 #### Categorization
 
@@ -114,7 +134,7 @@ data:
 response_variable: expense
 ```
 
-Names must exactly match their names in Tricount. If participants share the same name, you can use their unique participant UUIDs. If `response_variable` is provided, the response contains the transaction ID and currency for each targeted entity, for example `expense['sensor.household']['transaction_id']`.
+Names must exactly match their names in Tricount. If participants share the same name, you can use their unique participant UUIDs. If `response_variable` is provided, the response contains the transaction ID and the group's reference currency for each targeted entity, for example `expense['sensor.household']['transaction_id']`.
 
 ### Refresh balances on demand
 

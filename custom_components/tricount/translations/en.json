@@ -36,7 +36,8 @@
       "description": "Add an expense to a configured Tricount.",
       "fields": {
         "description": {"name": "Description", "description": "What was purchased."},
-        "amount": {"name": "Amount", "description": "Total in the group's currency."},
+        "amount": {"name": "Amount", "description": "Total in the expense currency."},
+        "currency": {"name": "Currency", "description": "Optional three-letter currency code, for example USD. Defaults to the Tricount's reference currency."},
         "category": {"name": "Category", "description": "Choose a standard Tricount category or enter a custom label, e.g. Electricity ⚡. Optional."},
         "payer": {"name": "Paid by", "description": "Participant name or UUID. Defaults to the configured payer."},
         "beneficiaries": {"name": "Beneficiaries", "description": "Participant names or UUIDs. Defaults to all active participants, with an equal split."}
@@ -49,7 +50,7 @@
   },
   "entity": {
     "sensor": {
-      "tricount_status": {"state": {"active": "Active", "archived": "Archived", "offline": "Offline"}},
+      "tricount_status": {"state": {"active": "Active", "archived": "Archived", "offline": "Offline"}, "state_attributes": {"currency": {"name": "Reference currency"}}},
       "participant_balance": {"name": "Balance {participant}"},
       "expense_travel": {"name": "Accommodation expenses"},
       "expense_entertainment": {"name": "Entertainment expenses"},

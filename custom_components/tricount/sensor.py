@@ -131,6 +131,10 @@ class TricountSensor(CoordinatorEntity[TricountCoordinator], SensorEntity):
             return "offline"
         return "archived" if self.coordinator.data.is_archived else "active"
 
+    @property
+    def extra_state_attributes(self) -> dict[str, str]:
+        return {"currency": self.coordinator.data.currency}
+
 
 class BalanceSensor(CoordinatorEntity[TricountCoordinator], SensorEntity):
     """Net balance of one member, positive when the member is owed money."""

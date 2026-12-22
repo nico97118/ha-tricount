@@ -4,11 +4,12 @@ import os
 import re
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from uuid import uuid4
 
 import pytest
-from tricount import Category, TransactionStatus, TransactionType
+from tricount import Category, TransactionStatus, TransactionType, Tricount
+from tricount.client import BASE_URL
 
 from custom_components.tricount import api
 
@@ -68,14 +69,28 @@ def remove_test_expenses(credentials, token, description=None, transaction_id=No
 
 @pytest.mark.live
 @pytest.mark.parametrize(
-    ("category", "expected_category", "expected_custom"),
+    ("category", "expected_category", "expected_custom", "currency", "amount"),
     [
-        ("groceries", Category.GROCERIES.value, None),
-        ("CI electricity ⚡", Category.OTHER.value, "CI electricity ⚡"),
-        ("CI custom label", Category.OTHER.value, "CI custom label"),
+        ("groceries", Category.GROCERIES.value, None, None, Decimal("1.00")),
+        (
+            "CI electricity ⚡",
+            Category.OTHER.value,
+            "CI electricity ⚡",
+            None,
+            Decimal("1.00"),
+        ),
+        (
+            "CI custom label",
+            Category.OTHER.value,
+            "CI custom label",
+            "JPY",
+            Decimal("1001"),
+        ),
     ],
 )
-def test_live_expense_cycle(category, expected_category, expected_custom):
+def test_live_expense_cycle(
+    category, expected_category, expected_custom, currency, amount
+):
     link = os.getenv("TRICOUNT_TEST_SHARE_LINK")
     if not link:
         pytest.fail("TRICOUNT_TEST_SHARE_LINK is not configured", pytrace=False)
@@ -100,11 +115,12 @@ def test_live_expense_cycle(category, expected_category, expected_custom):
                 credentials,
                 token,
                 description,
-                Decimal("1.00"),
+                amount,
                 payer.uuid,
                 [payer.uuid, beneficiary.uuid],
                 expense_date,
                 category,
+                currency,
             )
             returned_id = result["transaction_id"]
             assert type(returned_id) is int and returned_id > 0
@@ -113,36 +129,92 @@ def test_live_expense_cycle(category, expected_category, expected_custom):
 
         with api_step("read back the expense and verify balances"):
             with api.authenticated_client(credentials) as client:
-                group = client.get_tricount(token)
+                if currency is None:
+                    group = client.get_tricount(token)
+                    converted = amount
+                else:
+                    # The library models only the converted amount. Check the original
+                    # currency and allocations using the full registry response.
+                    response = client.session.get(
+                        f"{BASE_URL}/v1/user/{client.user_id}/registry",
+                        params={"public_identifier_token": token},
+                    )
+                    response.raise_for_status()
+                    registry = next(
+                        item["Registry"]
+                        for item in response.json()["Response"]
+                        if "Registry" in item
+                    )
+                    group = Tricount.from_dict(registry)
+                    raw = next(
+                        item["RegistryEntry"]
+                        for item in registry["all_registry_entry"]
+                        if item.get("RegistryEntry", {}).get("id") == transaction_id
+                    )
+                    assert raw["amount_local"]["currency"] == currency
+                    assert Decimal(raw["amount_local"]["value"]) == -amount
+                    rate = Decimal(raw["exchange_rate"])
+                    assert rate > 0
+                    converted = (amount * rate).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    )
+                    local_allocations = [
+                        allocation["amount_local"] for allocation in raw["allocations"]
+                    ]
+                    assert all(
+                        allocation["currency"] == currency
+                        for allocation in local_allocations
+                    )
+                    assert (
+                        sum(
+                            Decimal(allocation["value"])
+                            for allocation in local_allocations
+                        )
+                        == -amount
+                    )
+                    assert sorted(
+                        abs(Decimal(allocation["value"]))
+                        for allocation in local_allocations
+                    ) == [Decimal(500), Decimal(501)]
             transactions = active_test_expenses(group, description)
             assert len(transactions) == 1
             transaction = transactions[0]
             assert transaction.id == transaction_id
             assert transaction.transaction_type == TransactionType.NORMAL
             assert transaction.membership_uuid_owner == payer.uuid
-            assert Decimal(transaction.amount.value) == Decimal("-1.00")
+            assert transaction.amount.currency == "EUR"
+            assert Decimal(transaction.amount.value) == -converted
             assert transaction.category == expected_category
             assert transaction.category_custom == expected_custom
             assert (
                 datetime.fromisoformat(transaction.date).date() == expense_date.date()
             )
 
-            after = api.fetch_balances(credentials, token)
+            assert all(
+                allocation.amount.currency == "EUR"
+                for allocation in transaction.allocations
+            )
+            shares = {
+                allocation.membership_uuid: abs(Decimal(allocation.amount.value))
+                for allocation in transaction.allocations
+            }
+            assert sum(shares.values()) == converted
+            assert abs(shares[payer.uuid] - shares[beneficiary.uuid]) <= Decimal("0.01")
+            after = api.calculate_balances(group)
             category_id, label = api.expense_category(transaction)
             initial_category = before.expenses.get(
                 category_id, api.CategoryExpenses(label)
             )
             updated_category = after.expenses[category_id]
-            assert updated_category.total == initial_category.total + Decimal("1.00")
+            assert updated_category.total == initial_category.total + converted
             assert updated_category.daily[expense_date.date()] == (
-                initial_category.daily.get(expense_date.date(), Decimal(0))
-                + Decimal("1.00")
+                initial_category.daily.get(expense_date.date(), Decimal(0)) + converted
             )
             assert after.participants[payer.uuid].amount == (
-                before.participants[payer.uuid].amount + Decimal("0.50")
+                before.participants[payer.uuid].amount + converted - shares[payer.uuid]
             )
             assert after.participants[beneficiary.uuid].amount == (
-                before.participants[beneficiary.uuid].amount - Decimal("0.50")
+                before.participants[beneficiary.uuid].amount - shares[beneficiary.uuid]
             )
     finally:
         with api_step("delete the generated test expense and restore initial balances"):

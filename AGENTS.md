@@ -14,7 +14,7 @@ All integration code lives in `custom_components/tricount/`.
 | --- | --- |
 | `__init__.py` | Register actions, set up and unload configuration entries, initialize one coordinator per Tricount, and forward setup to the sensor platform. |
 | `config_flow.py` | Validate a sharing link, discover the group, prevent duplicate configuration, select the default payer, and configure optional sensor types. |
-| `api.py` | Encapsulate synchronous Tricount client operations, authentication, participant resolution, balance calculation, category expense aggregation, expense creation, and cent-accurate allocation. |
+| `api.py` | Encapsulate synchronous Tricount client operations, authentication, participant resolution, balance calculation, category expense aggregation, expense creation, currency conversion, and exact minor-unit allocation. |
 | `coordinator.py` | Own each entry's API credentials and shared group data, serialize refreshes and expense writes, persist authentication changes, and handle refresh failures. |
 | `sensor.py` | Create the group status sensor and optional participant balance and category expense sensors, discover new participants and categories, and maintain stable entity identifiers. |
 | `history.py` | Import daily cumulative expenses through Recorder's external statistics API and preserve the category catalog and earliest imported date for historical reconciliation. |
@@ -31,10 +31,11 @@ All integration code lives in `custom_components/tricount/`.
 - The coordinator refreshes balances hourly and on demand. A successful expense creation triggers an immediate group refresh.
 - The always-present `TricountSensor` represents the group and is the target of `tricount.add_expense` and `tricount.update`. Its enum state is `active`, `archived`, or `offline`. It remains available during failed refreshes so the update action can recover the connection.
 - `BalanceSensor` uses the group currency and participant UUID. Positive balances indicate money owed to the participant. Negative balances indicate money owed by the participant. Optional balance sensors are enabled by default and participants are discovered automatically.
+- Tricount supplies the reference currency, exposed by the group sensor's `currency` attribute. The optional `currency` field of `tricount.add_expense` defaults to this currency. Balance and category statistics use the converted amounts returned by Tricount.
 - `ExpenseCategorySensor` is optional and disabled by default. It uses `SensorStateClass.TOTAL` because corrections, category changes, and deletions can decrease a cumulative total. Only active normal expenses contribute. Custom category keys are hashed for stable identity. The separate Recorder statistic IDs are exposed by each sensor's `history_statistic_id` attribute.
 - Historical expenses are rebuilt from Tricount transaction dates, grouped by calendar day. Preserve the zero baseline and previously imported date range, including empty days and categories removed from Tricount, so the Recorder upserts correct previous statistics without duplicate expenditure.
 - `tricount.add_expense` accepts a single optional `category` field. Standard identifiers are recognized case-insensitively. Other strings are passed to the library as custom categories. Keep action validation, the UI selectors, translations, and the adapter consistent.
-- Calculate money with `Decimal` and distribute expense allocations in whole cents. Resolve participants by UUID or unambiguous exact display name. Preserve handling of inactive transactions, income, and reimbursements.
+- Calculate money with `Decimal` and distribute expense allocations in whole minor units for each currency. The library's custom-split method only supports the reference currency. For foreign expenses, use the same authenticated transaction endpoint with an exact original amount, converted amount, exchange rate, and matching allocations in both currencies. Resolve participants by UUID or unambiguous exact display name. Preserve handling of inactive transactions, income, and reimbursements.
 - Expense creation sends a single write request. Avoid automatic retries of ambiguous writes, which could create duplicate expenses.
 
 Treat sharing links, share tokens, and API installation credentials as confidential. Keep them out of source, logs, test fixtures, and public reports.

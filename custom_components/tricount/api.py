@@ -6,9 +6,10 @@ from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from hashlib import sha256
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from requests.adapters import HTTPAdapter
 from requests.exceptions import RequestException
@@ -25,8 +26,37 @@ from tricount import (
     Tricount,
     TricountAPI,
 )
+from tricount.client import BASE_URL
 
 _LOGGER = logging.getLogger(__name__)
+# ISO 4217 minor units for currencies whose precision differs from two decimals.
+_CURRENCY_DECIMALS = {
+    **dict.fromkeys(
+        (
+            "BIF",
+            "CLP",
+            "DJF",
+            "GNF",
+            "ISK",
+            "JPY",
+            "KMF",
+            "KRW",
+            "PYG",
+            "RWF",
+            "UGX",
+            "UYI",
+            "VND",
+            "VUV",
+            "XAF",
+            "XOF",
+            "XPF",
+        ),
+        0,
+    ),
+    **dict.fromkeys(("BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"), 3),
+    "CLF": 4,
+    "UYW": 4,
+}
 
 
 def describe_api_error(error: Exception) -> str:
@@ -226,6 +256,106 @@ def resolve_member(members: list[Member], identifier: str) -> Member:
     return matches[0]
 
 
+def currency_quantum(currency: str) -> Decimal:
+    """Return the smallest monetary unit of the currency."""
+    return Decimal(1).scaleb(-_CURRENCY_DECIMALS.get(currency, 2))
+
+
+def split_amount(amount: Decimal, currency: str, count: int) -> list[Decimal]:
+    """Split exactly in minor units, distributing the remainder in order."""
+    quantum = currency_quantum(currency)
+    share, remainder = divmod(int(amount / quantum), count)
+    return [Decimal(share + (index < remainder)) * quantum for index in range(count)]
+
+
+def create_foreign_expense(
+    client: TricountAPI,
+    group: Tricount,
+    description: str,
+    amount: Decimal,
+    currency: str,
+    payer: Member,
+    beneficiaries: list[Member],
+    date: datetime,
+    standard_category: Category | None,
+    custom_category: str | None,
+) -> int:
+    """Create a foreign expense with exact allocations in both currencies."""
+    try:
+        _LOGGER.debug("Retrieving the Tricount exchange rate for a foreign expense")
+        rate = Decimal(str(client.get_exchange_rate(currency, group.currency)))
+    except ValueError, InvalidOperation:
+        raise InvalidExpense(
+            "No exchange rate is available for the selected currency"
+        ) from None
+    if not rate.is_finite() or rate <= 0:
+        raise InvalidExpense("Tricount returned an invalid exchange rate")
+
+    try:
+        converted = (amount * rate).quantize(
+            currency_quantum(group.currency), rounding=ROUND_HALF_UP
+        )
+    except ArithmeticError:
+        raise InvalidExpense("Tricount returned an unusable exchange rate") from None
+    if converted <= 0:
+        raise InvalidExpense("Amount is too small in the Tricount currency")
+
+    local_shares = split_amount(amount, currency, len(beneficiaries))
+    converted_shares = split_amount(converted, group.currency, len(beneficiaries))
+
+    # tricount-api's foreign-currency creation method rounds each share
+    # independently, and its custom split method only supports the group currency.
+    # Use the same authenticated transaction endpoint with exact dual-currency shares.
+    # TODO: Propose foreign-currency custom splits with minor-unit rounding to
+    # tricount-api, then replace this direct request once that support is released.
+    payload = {
+        "uuid": str(uuid4()),
+        "description": description,
+        "amount": {"value": format(-converted, "f"), "currency": group.currency},
+        "amount_local": {"value": format(-amount, "f"), "currency": currency},
+        "exchange_rate": format(rate, "f"),
+        "membership_uuid_owner": payer.uuid,
+        "allocations": [
+            {
+                "membership_uuid": member.uuid,
+                "amount": {
+                    "value": format(-converted_share, "f"),
+                    "currency": group.currency,
+                },
+                "amount_local": {
+                    "value": format(-local_share, "f"),
+                    "currency": currency,
+                },
+                "type": "AMOUNT",
+            }
+            for member, local_share, converted_share in zip(
+                beneficiaries, local_shares, converted_shares, strict=True
+            )
+        ],
+        "type_transaction": TransactionType.NORMAL.value,
+        "status": TransactionStatus.ACTIVE.value,
+        "date": date.strftime("%Y-%m-%d %H:%M:%S.%f"),
+    }
+    if custom_category:
+        payload["category"] = Category.OTHER.value
+        payload["category_custom"] = custom_category
+    elif standard_category:
+        payload["category"] = standard_category.value
+
+    response = client.session.post(
+        f"{BASE_URL}/v1/user/{client.user_id}/registry/{group.id}/registry-entry",
+        json=payload,
+    )
+    response.raise_for_status()
+    try:
+        transaction_id = int(response.json()["Response"][0]["Id"]["id"])
+    except KeyError, IndexError, TypeError, ValueError:
+        raise RuntimeError("Tricount did not return a transaction ID") from None
+    if transaction_id <= 0:
+        raise RuntimeError("Tricount returned an invalid transaction ID")
+    return transaction_id
+
+
 def add_expense(
     credentials: Credentials,
     token: str,
@@ -235,6 +365,7 @@ def add_expense(
     beneficiaries: list[str] | None,
     date: datetime,
     category: str | None = None,
+    currency: str | None = None,
 ) -> dict:
     """Join the configured group, resolve current members, and create one expense."""
     standard_category = None
@@ -260,29 +391,46 @@ def add_expense(
         if not split or len({member.uuid for member in split}) != len(split):
             raise InvalidExpense("Select at least one beneficiary without duplicates")
 
-        # The library's equal split rounds each share independently. Distribute
-        # the remaining cents so that the allocations sum to the exact total.
-        cents = int(amount * 100)
-        share, remainder = divmod(cents, len(split))
-        allocations = [
-            (member, (share + (index < remainder)) / 100)
-            for index, member in enumerate(split)
-        ]
+        expense_currency = currency.upper() if currency is not None else group.currency
+        if not amount.is_finite() or amount <= 0:
+            raise InvalidExpense("Expense amount must be positive")
+        if amount != amount.quantize(currency_quantum(expense_currency)):
+            raise InvalidExpense(
+                f"Amount has too many decimal places for {expense_currency}"
+            )
         _LOGGER.debug(
             "Submitting Tricount expense (beneficiaries: %d, categorized: %s, custom category: %s)",
-            len(allocations),
+            len(split),
             category is not None,
             custom_category is not None,
         )
-        transaction_id = client.create_transaction_custom_split(
-            tricount=group,
-            description=description,
-            amount=float(amount),
-            payer=paid_by,
-            allocations=allocations,
-            date=date,
-            category=standard_category,
-            category_custom=custom_category,
-        )
+        if expense_currency == group.currency:
+            shares = split_amount(amount, expense_currency, len(split))
+            transaction_id = client.create_transaction_custom_split(
+                tricount=group,
+                description=description,
+                amount=float(amount),
+                payer=paid_by,
+                allocations=[
+                    (member, float(share))
+                    for member, share in zip(split, shares, strict=True)
+                ],
+                date=date,
+                category=standard_category,
+                category_custom=custom_category,
+            )
+        else:
+            transaction_id = create_foreign_expense(
+                client,
+                group,
+                description,
+                amount,
+                expense_currency,
+                paid_by,
+                split,
+                date,
+                standard_category,
+                custom_category,
+            )
         _LOGGER.debug("Tricount API confirmed expense creation")
         return {"transaction_id": transaction_id, "currency": group.currency}

@@ -36,7 +36,8 @@
       "description": "Enregistrer une dépense dans un Tricount configuré.",
       "fields": {
         "description": {"name": "Libellé", "description": "Motif de la dépense."},
-        "amount": {"name": "Montant", "description": "Montant total dans la devise du groupe."},
+        "amount": {"name": "Montant", "description": "Montant total dans la devise de la dépense."},
+        "currency": {"name": "Devise", "description": "Code de devise facultatif à trois lettres, par exemple USD. Utilise par défaut la devise de référence du Tricount."},
         "category": {"name": "Catégorie", "description": "Sélectionnez une catégorie standard de Tricount ou saisissez un libellé personnalisé, par exemple Électricité ⚡. Facultatif."},
         "payer": {"name": "Payé par", "description": "Nom ou UUID du participant. Utilise le payeur configuré par défaut."},
         "beneficiaries": {"name": "Bénéficiaires", "description": "Noms ou UUID des participants. Par défaut, partage à parts égales entre tous les participants actifs."}
@@ -49,7 +50,7 @@
   },
   "entity": {
     "sensor": {
-      "tricount_status": {"state": {"active": "Actif", "archived": "Archivé", "offline": "Hors ligne"}},
+      "tricount_status": {"state": {"active": "Actif", "archived": "Archivé", "offline": "Hors ligne"}, "state_attributes": {"currency": {"name": "Devise de référence"}}},
       "participant_balance": {"name": "Solde {participant}"},
       "expense_travel": {"name": "Dépenses d’hébergement"},
       "expense_entertainment": {"name": "Dépenses de loisirs"},

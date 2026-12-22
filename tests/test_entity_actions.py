@@ -113,11 +113,17 @@ class TestEntityActions:
         assert first != second
         assert self.hass.states.get(first).state == "active"
         assert self.hass.states.get(second).state == "active"
+        assert self.hass.states.get(second).attributes["currency"] == "EUR"
 
         response = await self.hass.services.async_call(
             "tricount",
             "add_expense",
-            {"description": "Groceries", "amount": 10, "category": "Food 🥐"},
+            {
+                "description": "Groceries",
+                "amount": 10,
+                "category": "Food 🥐",
+                "currency": "usd",
+            },
             target={"entity_id": second},
             blocking=True,
             return_response=True,
@@ -127,6 +133,7 @@ class TestEntityActions:
         assert self.add_expense.call_args.args[1] == "tGroup2"
         assert self.add_expense.call_args.args[4] == "member-2"
         assert self.add_expense.call_args.args[7] == "Food 🥐"
+        assert self.add_expense.call_args.args[8] == "USD"
         assert (
             f"Expense created for Tricount entry {self.entries[2].entry_id}"
             in caplog.text
@@ -188,6 +195,20 @@ class TestEntityActions:
         ]
         assert len(recovered) == 1
         assert "confidential-share-token" not in caplog.text
+
+    async def test_reference_currency_is_discovered_for_each_group(self):
+        self.groups["tGroup2"].currency = "GBP"
+        await self.hass.services.async_call(
+            "tricount", "update", target={"entity_id": self.entity_id(2)}, blocking=True
+        )
+        assert self.hass.states.get(self.entity_id(1)).attributes["currency"] == "EUR"
+        assert self.hass.states.get(self.entity_id(2)).attributes["currency"] == "GBP"
+        assert (
+            self.hass.states.get(self.entity_id(2, "member-2_balance")).attributes[
+                "unit_of_measurement"
+            ]
+            == "GBP"
+        )
 
     async def test_failed_expense_logs_safe_diagnostics_without_retry(self, caplog):
         caplog.set_level(logging.DEBUG, logger="custom_components.tricount")

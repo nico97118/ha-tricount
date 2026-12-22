@@ -26,24 +26,25 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def positive_amount(value) -> Decimal:
-    """Validate a positive monetary amount with at most two decimal places."""
+    """Validate a positive amount before resolving the configured currency."""
     try:
         amount = Decimal(str(value))
         if (
             amount.is_finite()
             and amount > 0
-            and amount == amount.quantize(Decimal("0.01"))
+            and amount == amount.quantize(Decimal("0.0001"))
         ):
             return amount
     except InvalidOperation:
         pass
-    raise vol.Invalid("Amount must be positive with at most two decimal places")
+    raise vol.Invalid("Amount must be positive with at most four decimal places")
 
 
 ADD_EXPENSE_SCHEMA = cv.make_entity_service_schema(
     {
         vol.Required("description"): vol.All(cv.string, str.strip, vol.Length(min=1)),
         vol.Required("amount"): positive_amount,
+        vol.Optional("currency"): vol.All(cv.string, str.strip, str.upper, cv.currency),
         vol.Optional("payer"): vol.All(cv.string, vol.Length(min=1)),
         vol.Optional("beneficiaries"): vol.All([cv.string], vol.Length(min=1)),
         vol.Optional("category"): vol.All(cv.string, str.strip, vol.Length(min=1)),
@@ -73,10 +74,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
                     call.data.get("beneficiaries"),
                     dt_util.now(),
                     call.data.get("category"),
+                    call.data.get("currency"),
                 )
             except InvalidExpense as err:
                 _LOGGER.warning(
-                    "Expense rejected for Tricount entry %s due to an invalid group or participant selection",
+                    "Expense rejected for Tricount entry %s due to invalid expense details",
                     entry.entry_id,
                 )
                 raise ServiceValidationError(str(err)) from None
