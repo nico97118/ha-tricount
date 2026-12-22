@@ -17,7 +17,7 @@ All integration code lives in `custom_components/tricount/`.
 | `api.py` | Encapsulate synchronous Tricount client operations, authentication, participant resolution, balance calculation, category expense aggregation, expense creation, currency conversion, and exact minor-unit allocation. Use `ExpenseRequest` for writes and reject inconsistent ledgers. |
 | `coordinator.py` | Own each entry's API credentials and shared group data, serialize refreshes and expense writes, persist authentication changes, own shielded executor operations, drain them before unloading, and handle refresh failures. |
 | `sensor.py` | Create the group status sensor and optional participant balance and category expense sensors, discover new participants and categories, and maintain stable entity identifiers. |
-| `history.py` | Import daily cumulative expenses through Recorder's external statistics API and preserve the category catalog and earliest imported date for historical reconciliation. |
+| `history.py` | Import daily cumulative expenses through Recorder's external statistics API and preserve the category catalog and earliest imported date for historical reconciliation. Verify imports in Recorder before caching them. |
 | `services.py` | Validate action inputs, register native entity-targeted actions, dispatch typed expense requests to the coordinator, and translate errors. |
 | `services.yaml` | Define Home Assistant action fields, target selectors, and input selectors. |
 | `translations/en.json`, `translations/fr.json` | Localize configuration flows, options, actions, selectors, and entity names and states. |

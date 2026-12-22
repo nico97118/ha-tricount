@@ -11,7 +11,10 @@ import pytest
 from homeassistant import loader
 from homeassistant.bootstrap import async_load_base_functionality
 from homeassistant.components.recorder import get_instance
-from homeassistant.components.recorder.statistics import statistics_during_period
+from homeassistant.components.recorder.statistics import (
+    get_metadata,
+    statistics_during_period,
+)
 from homeassistant.config_entries import ConfigEntries
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -23,7 +26,7 @@ from requests import Response
 from requests.exceptions import HTTPError
 from tricount import Allocation, Amount, Credentials, Member, Transaction, Tricount
 
-from custom_components.tricount import api, config_flow, coordinator
+from custom_components.tricount import api, config_flow, coordinator, history
 
 
 @pytest.fixture
@@ -107,6 +110,29 @@ class TestEntityActions:
         )
         assert entity_id is not None
         return entity_id
+
+    async def _enable_expense_history(self, number):
+        group = self.groups[f"tGroup{number}"]
+        group.transactions = [
+            Transaction(
+                id=1,
+                uuid=f"expense-{number}",
+                description="Test",
+                amount=Amount("-4.25", "EUR"),
+                membership_uuid_owner=f"member-{number}",
+                allocations=[Allocation(f"member-{number}", Amount("-4.25", "EUR"))],
+                date=dt_util.now().date().isoformat(),
+                category="GROCERIES",
+            )
+        ]
+        flow = await self.hass.config_entries.options.async_init(
+            self.entries[number].entry_id
+        )
+        await self.hass.config_entries.options.async_configure(
+            flow["flow_id"], {"sensor_types": ["balance", "expenses"]}
+        )
+        await self.hass.async_block_till_done()
+        return self.entity_id(number, "groceries_expenses")
 
     async def test_actions_target_the_selected_group_only(self, caplog):
         caplog.set_level(logging.DEBUG, logger="custom_components.tricount")
@@ -603,6 +629,54 @@ class TestEntityActions:
         assert float(self.hass.states.get(grocery_sensor).state) == 9
         assert [row["sum"] for row in await sums()] == [9, 9, 9, 9, 9]
         assert self.hass.states.get(group_entity).state == "active"
+
+    @pytest.mark.parametrize("hass", [True], indirect=True)
+    @pytest.mark.parametrize("failure_mode", ["raise", "drop"])
+    async def test_failed_or_uncommitted_recorder_import_can_recover(
+        self, monkeypatch, caplog, failure_mode
+    ):
+        caplog.set_level(logging.DEBUG, logger="custom_components.tricount.history")
+        original_import = history.async_add_external_statistics
+
+        def fail_import(*args):
+            if failure_mode == "raise":
+                raise HomeAssistantError("Recorder rejected the import")
+
+        monkeypatch.setattr(history, "async_add_external_statistics", fail_import)
+        expense_sensor = await self._enable_expense_history(1)
+        entry = self.entries[1]
+        expense_history = entry.runtime_data.expense_history
+        assert expense_history.failed
+        assert not expense_history.imported
+        assert float(self.hass.states.get(expense_sensor).state) == 4.25
+        target = {"entity_id": self.entity_id(1)}
+        await self.hass.services.async_call(
+            "tricount", "update", target=target, blocking=True
+        )
+        errors = [
+            record
+            for record in caplog.records
+            if record.name == "custom_components.tricount.history"
+            and record.levelno == logging.ERROR
+        ]
+        assert len(errors) == 1
+        assert expense_history.failed
+
+        monkeypatch.setattr(history, "async_add_external_statistics", original_import)
+        await self.hass.services.async_call(
+            "tricount", "update", target=target, blocking=True
+        )
+        assert not expense_history.failed
+        assert "groceries" in expense_history.imported
+        assert "Expense history import recovered" in caplog.text
+        statistic = self.hass.states.get(expense_sensor).attributes[
+            "history_statistic_id"
+        ]
+        recorder = get_instance(self.hass)
+        metadata = await recorder.async_add_executor_job(
+            lambda: get_metadata(self.hass, statistic_ids={statistic})
+        )
+        assert statistic in metadata
 
     async def test_expense_sensor_works_without_recorder(self):
         self.groups["tGroup1"].transactions = [

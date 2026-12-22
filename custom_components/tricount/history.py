@@ -1,5 +1,6 @@
 """Import dated Tricount expenses as Home Assistant external statistics."""
 
+import asyncio
 import logging
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
@@ -10,24 +11,44 @@ from homeassistant.components.recorder.models import (
     StatisticMeanType,
     StatisticMetaData,
 )
-from homeassistant.components.recorder.statistics import async_add_external_statistics
+from homeassistant.components.recorder.statistics import (
+    async_add_external_statistics,
+    statistics_during_period,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.recorder import DATA_INSTANCE
+from homeassistant.helpers.recorder import DATA_INSTANCE, get_instance
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
+from sqlalchemy.exc import SQLAlchemyError
 
 from .api import CategoryExpenses, GroupBalances
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 _DAY = timedelta(days=1)
+_RECORDER_TIMEOUT = 10
+type CategorySnapshot = tuple[date, date, str, CategoryExpenses]
 
 
 def statistic_id(entry: ConfigEntry, category_id: str) -> str:
     """Return a stable external statistic ID for this entry and category."""
-    return f"{DOMAIN}:{entry.entry_id.lower()}_expenses_{category_id}"
+    return f"{statistic_prefix(entry.entry_id)}{category_id}"
+
+
+def statistic_prefix(entry_id: str) -> str:
+    return f"{DOMAIN}:{entry_id.lower()}_expenses_"
+
+
+def history_store(hass: HomeAssistant, entry_id: str) -> Store[dict]:
+    return Store[dict](
+        hass,
+        1,
+        f"{DOMAIN}.{entry_id}.expense_history",
+        private=True,
+        atomic_writes=True,
+    )
 
 
 def daily_statistics(
@@ -61,17 +82,11 @@ class ExpenseHistory:
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
         self.entry = entry
-        self.store = Store[dict](
-            hass,
-            1,
-            f"{DOMAIN}.{entry.entry_id}.expense_history",
-            private=True,
-            atomic_writes=True,
-        )
+        self.store = history_store(hass, entry.entry_id)
         self.catalog: dict[str, str] | None = None
         self.first_day: date | None = None
         self.time_zone = hass.config.time_zone
-        self.imported: dict[str, tuple[date, date, str, CategoryExpenses]] = {}
+        self.imported: dict[str, CategorySnapshot] = {}
         self.failed = False
 
     async def async_update(self, balances: GroupBalances) -> GroupBalances:
@@ -86,7 +101,9 @@ class ExpenseHistory:
             RuntimeError,
             ValueError,
             TypeError,
+            KeyError,
             ArithmeticError,
+            SQLAlchemyError,
         ) as err:
             if not self.failed:
                 _LOGGER.error(
@@ -150,6 +167,7 @@ class ExpenseHistory:
             return
         zone = dt_util.get_time_zone(self.time_zone) or UTC
         today = dt_util.now(zone).date()
+        pending: dict[str, tuple[CategorySnapshot, list[StatisticData]]] = {}
         for key, category in balances.expenses.items():
             snapshot = (self.first_day, today, balances.currency, category)
             previous = self.imported.get(key)
@@ -183,6 +201,8 @@ class ExpenseHistory:
             rows = await self.hass.async_add_executor_job(
                 daily_statistics, category, first, today, zone
             )
+            if not rows:
+                continue
             metadata = StatisticMetaData(
                 statistic_id=statistic_id(self.entry, key),
                 source=DOMAIN,
@@ -193,9 +213,52 @@ class ExpenseHistory:
                 has_sum=True,
             )
             async_add_external_statistics(self.hass, metadata, rows)
-            self.imported[key] = snapshot
-            _LOGGER.debug(
-                "Imported %d daily expense statistics for Tricount entry %s",
-                len(rows),
-                self.entry.entry_id,
+            pending[key] = (snapshot, rows)
+
+        if not pending:
+            return
+
+        # A queued import is not a successful write. Verify the committed rows
+        # so a dropped or failed Recorder task is retried on the next refresh.
+        recorder = get_instance(self.hass)
+        start = min(rows[0]["start"] for _, rows in pending.values())
+        end = max(rows[-1]["start"] for _, rows in pending.values()) + timedelta(
+            hours=1
+        )
+        ids = {statistic_id(self.entry, key) for key in pending}
+        async with asyncio.timeout(_RECORDER_TIMEOUT):
+            await recorder.async_block_till_done()
+            actual = await recorder.async_add_executor_job(
+                statistics_during_period,
+                self.hass,
+                start,
+                end,
+                ids,
+                "hour",
+                None,
+                {"state", "sum"},
             )
+        if not isinstance(actual, dict):
+            raise RuntimeError("Recorder did not return the imported statistics")
+        for key, (snapshot, rows) in pending.items():
+            expected = {
+                row["start"].timestamp(): (row["state"], row["sum"]) for row in rows
+            }
+            recorded = {
+                row["start"]: (row.get("state"), row.get("sum"))
+                for row in actual.get(statistic_id(self.entry, key), [])
+            }
+            if all(
+                recorded.get(timestamp) == values
+                for timestamp, values in expected.items()
+            ):
+                self.imported[key] = snapshot
+                _LOGGER.debug(
+                    "Imported %d daily expense statistics for Tricount entry %s",
+                    len(rows),
+                    self.entry.entry_id,
+                )
+        if any(
+            self.imported.get(key) != snapshot for key, (snapshot, _) in pending.items()
+        ):
+            raise RuntimeError("Recorder did not confirm imported Tricount statistics")
