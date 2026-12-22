@@ -167,7 +167,16 @@ Enable **Expenses by category** during initial setup or in the integration optio
 
 When Home Assistant's Recorder is available, the integration also imports cumulative daily totals based on the original dates of the expenses, including dates before the integration was installed. Backdated changes update the corresponding historical statistics. The historical dates use the Home Assistant time zone at the first import. Expenses dated in the future or missing a valid date contribute to the current sensor total and appear in historical statistics only when their date is valid and reached.
 
-For the full imported history, use the `history_statistic_id` attribute of each category sensor in the native [Statistics Graph card](https://www.home-assistant.io/dashboards/statistics-graph/). You can find this attribute under **Developer tools > States**, or select the imported statistics by their group and category name in the card editor. Replace the example statistic IDs below with your own.
+Home Assistant stores two kinds of history for these categories:
+
+| Data | Identifier | Coverage |
+| --- | --- | --- |
+| Sensor state history | `sensor.household_groceries_expenses` (example) | Current totals recorded by Home Assistant from the time the sensor is created. |
+| Imported daily statistics | `tricount:example_entry_expenses_groceries` (example) | Cumulative totals reconstructed from the original Tricount transaction dates, including before installation. |
+
+Participant balance sensors use Home Assistant's regular state history. The integration currently reconstructs historical expenses by category.
+
+For the full imported history, use the `history_statistic_id` attribute of each category sensor in the native [Statistics Graph card](https://www.home-assistant.io/dashboards/statistics-graph/). You can find this attribute under **Developer tools > States**, or select the external statistics by their group and category name in the card editor. Replace the example statistic IDs below with your own.
 
 ```yaml
 type: statistics-graph
@@ -184,7 +193,11 @@ entities:
     name: Transport
 ```
 
-For a stacked cumulative view, use `chart_type: line-stack` and `stat_types: [sum]`. Mini-graph-card can display the category sensors themselves from the time they were created in Home Assistant. The imported statistics remain in Recorder when the expense sensor option is disabled and resume synchronization when the option is enabled again. Removing a Tricount integration entry deletes its imported statistics and category catalog. If Recorder is unavailable, the statistics cleanup is retried during the next Tricount setup.
+For a stacked cumulative view, use `chart_type: line-stack` and `stat_types: [sum]`. The entity history panel and Mini Graph Card use sensor state history, so they show the current totals recorded since installation.
+
+To inspect the historical import directly, open **Developer tools > Actions**, select `recorder.get_statistics`, and enter the actual `history_statistic_id` from the category sensor. Choose a start date before installing the integration, the `day` period and the `sum` and `change` types. The response includes the dated cumulative totals and daily changes available to statistics cards.
+
+The imported statistics remain in Recorder when the expense sensor option is disabled and resume synchronization when the option is enabled again. Removing a Tricount integration entry deletes its imported statistics and category catalog. If Recorder is unavailable, the statistics cleanup is retried during the next Tricount setup.
 
 ## Troubleshooting
 

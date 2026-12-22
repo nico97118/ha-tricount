@@ -773,6 +773,28 @@ class TestEntityActions:
         initial = await sums()
         assert [row["sum"] for row in initial] == [0, 12, 12, 12, 17]
         assert [row["change"] for row in initial][1:] == [12, 0, 0, 5]
+        # External statistics are also retrievable through the public HA action
+        # used to inspect historical data, independently of the sensor state.
+        response = await self.hass.services.async_call(
+            "recorder",
+            "get_statistics",
+            {
+                "statistic_ids": [statistic, grocery_sensor],
+                "start_time": dt_util.start_of_local_day(first - timedelta(days=1)),
+                "end_time": dt_util.start_of_local_day(today),
+                "period": "day",
+                "types": ["sum", "change"],
+            },
+            blocking=True,
+            return_response=True,
+        )
+        imported = response["statistics"][statistic]
+        assert [row["sum"] for row in imported][:4] == [0, 12, 12, 12]
+        assert [row["change"] for row in imported][1:4] == [12, 0, 0]
+        assert all(
+            dt_util.parse_datetime(row["start"]) >= dt_util.start_of_local_day(today)
+            for row in response["statistics"].get(grocery_sensor, [])
+        )
         # A backdated correction and a new category must both be reflected.
         group.transactions = [
             expense("-7.00", first + timedelta(days=1)),
