@@ -8,8 +8,8 @@
       },
       "payer": {
         "title": "Tricount détecté",
-        "description": "Groupe : {title} ({currency}), {participants} participant(s). Choisissez le payeur utilisé par défaut pour les dépenses ajoutées depuis Home Assistant. Les capteurs de solde de tous les participants seront créés et actualisés automatiquement.",
-        "data": {"payer": "Payé par"}
+        "description": "Groupe : {title} ({currency}), {participants} participant(s). Choisissez le payeur utilisé par défaut pour les dépenses ajoutées depuis Home Assistant et les capteurs facultatifs à créer. Les participants et catégories de dépenses sont détectés automatiquement.",
+        "data": {"payer": "Payé par", "sensor_types": "Capteurs à créer"}
       }
     },
     "error": {
@@ -23,7 +23,7 @@
     "step": {
       "init": {
         "title": "Entités du Tricount",
-        "description": "Choisissez les capteurs facultatifs des participants pour {title}. Les participants sont détectés automatiquement. L’entité principale du Tricount est toujours créée.",
+        "description": "Choisissez les capteurs facultatifs pour {title}. Les participants et catégories de dépenses sont détectés automatiquement. L’entité principale du Tricount est toujours créée.",
         "data": {
           "sensor_types": "Capteurs à créer"
         }
@@ -50,11 +50,23 @@
   "entity": {
     "sensor": {
       "tricount_status": {"state": {"active": "Actif", "archived": "Archivé", "offline": "Hors ligne"}},
-      "participant_balance": {"name": "Solde {participant}"}
+      "participant_balance": {"name": "Solde {participant}"},
+      "expense_travel": {"name": "Dépenses d’hébergement"},
+      "expense_entertainment": {"name": "Dépenses de loisirs"},
+      "expense_groceries": {"name": "Dépenses de courses alimentaires"},
+      "expense_healthcare": {"name": "Dépenses de santé"},
+      "expense_insurance": {"name": "Dépenses d’assurance"},
+      "expense_rent_and_utilities": {"name": "Dépenses de loyer et charges"},
+      "expense_food_and_drink": {"name": "Dépenses de restauration"},
+      "expense_shopping": {"name": "Dépenses de shopping"},
+      "expense_transport": {"name": "Dépenses de transport"},
+      "expense_other": {"name": "Autres dépenses"},
+      "expense_uncategorized": {"name": "Dépenses sans catégorie"},
+      "expense_custom": {"name": "Dépenses {category}"}
     }
   },
   "selector": {
-    "sensor_types": {"options": {"balance": "Solde du participant"}},
+    "sensor_types": {"options": {"balance": "Solde du participant", "expenses": "Dépenses par catégorie"}},
     "expense_category": {
       "options": {
         "travel": "Hébergement",

@@ -16,12 +16,13 @@ async def coordinator(tmp_path):
     hass = HomeAssistant(str(tmp_path))
     hass.config_entries = Mock()
     entry = Mock(
+        options={},
         data={
             "app_id": "old-app",
             "public_key_pem": "old-key",
             "share_token": "tTest",
             "payer": "alice",
-        }
+        },
     )
     return TricountCoordinator(hass, entry)
 

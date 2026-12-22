@@ -12,7 +12,14 @@ from requests.exceptions import RequestException
 from tricount import Credentials, CredentialsNotReusableError
 
 from .api import GroupBalances, describe_api_error, fetch_balances
-from .const import CONF_SHARE_TOKEN, DOMAIN
+from .const import (
+    CONF_SENSOR_TYPES,
+    CONF_SHARE_TOKEN,
+    DOMAIN,
+    SENSOR_BALANCE,
+    SENSOR_EXPENSES,
+)
+from .history import ExpenseHistory
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -33,6 +40,11 @@ class TricountCoordinator(DataUpdateCoordinator[GroupBalances]):
         self.credentials = Credentials.from_dict(entry.data)
         self.token = entry.data[CONF_SHARE_TOKEN]
         self.lock = asyncio.Lock()
+        self.expense_history = (
+            ExpenseHistory(hass, entry)
+            if SENSOR_EXPENSES in entry.options.get(CONF_SENSOR_TYPES, [SENSOR_BALANCE])
+            else None
+        )
 
     async def _async_update_data(self) -> GroupBalances:
         async with self.lock:
@@ -41,7 +53,7 @@ class TricountCoordinator(DataUpdateCoordinator[GroupBalances]):
             )
             try:
                 try:
-                    return await self.hass.async_add_executor_job(
+                    balances = await self.hass.async_add_executor_job(
                         fetch_balances, self.credentials, self.token
                     )
                 except CredentialsNotReusableError:
@@ -54,7 +66,7 @@ class TricountCoordinator(DataUpdateCoordinator[GroupBalances]):
                     self.credentials = await self.hass.async_add_executor_job(
                         Credentials.generate
                     )
-                    return await self.hass.async_add_executor_job(
+                    balances = await self.hass.async_add_executor_job(
                         fetch_balances, self.credentials, self.token
                     )
             except (
@@ -71,6 +83,9 @@ class TricountCoordinator(DataUpdateCoordinator[GroupBalances]):
                 ) from None
             finally:
                 self.async_persist_credentials()
+            if self.expense_history is not None:
+                balances = await self.expense_history.async_update(balances)
+            return balances
 
     @callback
     def async_persist_credentials(self) -> None:

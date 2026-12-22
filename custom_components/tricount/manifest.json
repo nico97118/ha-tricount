@@ -1,6 +1,7 @@
 {
   "domain": "tricount",
   "name": "Tricount",
+  "after_dependencies": ["recorder"],
   "categories": ["finance"],
   "codeowners": ["@nico97118"],
   "config_flow": true,

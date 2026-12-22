@@ -21,13 +21,22 @@ from .const import (
     CONF_SHARE_TOKEN,
     DOMAIN,
     SENSOR_BALANCE,
+    SENSOR_EXPENSES,
 )
 
 _LOGGER = logging.getLogger(__name__)
+_SENSOR_TYPES_SELECTOR = selector.SelectSelector(
+    selector.SelectSelectorConfig(
+        options=[SENSOR_BALANCE, SENSOR_EXPENSES],
+        multiple=True,
+        mode=selector.SelectSelectorMode.LIST,
+        translation_key="sensor_types",
+    )
+)
 
 
 class TricountConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Discover the group and select its default payer."""
+    """Discover the group and select its default payer and optional sensors."""
 
     VERSION = 1
 
@@ -73,7 +82,7 @@ class TricountConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     self._token = token
                     self._group = group
                     _LOGGER.debug(
-                        "Tricount group discovered, awaiting default payer selection"
+                        "Tricount group discovered, awaiting payer and sensor selection"
                     )
                     return await self.async_step_payer()
 
@@ -105,6 +114,7 @@ class TricountConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     CONF_SHARE_TOKEN: self._token,
                     CONF_PAYER: user_input[CONF_PAYER],
                 },
+                options={CONF_SENSOR_TYPES: user_input[CONF_SENSOR_TYPES]},
             )
         return self.async_show_form(
             step_id="payer",
@@ -117,7 +127,10 @@ class TricountConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                                 for member in members
                             ]
                         )
-                    )
+                    ),
+                    vol.Required(
+                        CONF_SENSOR_TYPES, default=[SENSOR_BALANCE]
+                    ): _SENSOR_TYPES_SELECTOR,
                 }
             ),
             description_placeholders={
@@ -147,14 +160,7 @@ class TricountOptionsFlow(config_entries.OptionsFlowWithReload):
                     vol.Required(
                         CONF_SENSOR_TYPES,
                         default=options.get(CONF_SENSOR_TYPES, [SENSOR_BALANCE]),
-                    ): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=[SENSOR_BALANCE],
-                            multiple=True,
-                            mode=selector.SelectSelectorMode.LIST,
-                            translation_key="sensor_types",
-                        )
-                    ),
+                    ): _SENSOR_TYPES_SELECTOR,
                 }
             ),
             description_placeholders={"title": self.config_entry.title},

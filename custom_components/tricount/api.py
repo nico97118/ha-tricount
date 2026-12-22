@@ -4,9 +4,10 @@ import logging
 import re
 from collections import defaultdict
 from contextlib import contextmanager
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import date, datetime
 from decimal import Decimal
+from hashlib import sha256
 from urllib.parse import urlsplit
 
 from requests.adapters import HTTPAdapter
@@ -18,6 +19,7 @@ from tricount import (
     Credentials,
     Member,
     MemberStatus,
+    Transaction,
     TransactionStatus,
     TransactionType,
     Tricount,
@@ -49,6 +51,19 @@ class ParticipantBalance:
     amount: Decimal
 
 
+@dataclass
+class CategoryExpenses:
+    """Expenses in one category, grouped by the Tricount transaction date."""
+
+    label: str
+    daily: dict[date, Decimal] = field(default_factory=dict)
+    undated: Decimal = Decimal(0)
+
+    @property
+    def total(self) -> Decimal:
+        return sum(self.daily.values(), self.undated)
+
+
 @dataclass(frozen=True)
 class GroupBalances:
     """A snapshot of balances from a single Tricount."""
@@ -56,6 +71,7 @@ class GroupBalances:
     currency: str
     participants: dict[str, ParticipantBalance]
     is_archived: bool = False
+    expenses: dict[str, CategoryExpenses] = field(default_factory=dict)
 
 
 class TimeoutAdapter(HTTPAdapter):
@@ -115,9 +131,21 @@ def fetch_group(token: str) -> tuple[Credentials, Tricount]:
 def calculate_balances(group: Tricount) -> GroupBalances:
     """Compute each participant's balance using exact, group-currency amounts."""
     balances: defaultdict[str, Decimal] = defaultdict(Decimal)
+    expenses: dict[str, CategoryExpenses] = {}
     for transaction in group.transactions:
         if transaction.status != TransactionStatus.ACTIVE:
             continue
+
+        amount = balance_amount(transaction.amount, group.currency)
+        if transaction.transaction_type == TransactionType.NORMAL:
+            key, label = expense_category(transaction)
+            category = expenses.setdefault(key, CategoryExpenses(label))
+            try:
+                day = datetime.fromisoformat(transaction.date).date()
+            except TypeError, ValueError:
+                category.undated += amount
+            else:
+                category.daily[day] = category.daily.get(day, Decimal(0)) + amount
 
         # A reimbursement credits the person paying it, while income debits
         # the person receiving it. Normal expenses credit the person paying.
@@ -125,9 +153,7 @@ def calculate_balances(group: Tricount) -> GroupBalances:
         owner = transaction.membership_uuid_owner
         if not owner:
             raise ValueError("Transaction has no owner")
-        balances[owner] += direction * balance_amount(
-            transaction.amount, group.currency
-        )
+        balances[owner] += direction * amount
         for allocation in transaction.allocations:
             if not allocation.membership_uuid:
                 raise ValueError("Allocation has no participant")
@@ -142,7 +168,30 @@ def calculate_balances(group: Tricount) -> GroupBalances:
             for member in group.members
         },
         is_archived=group.is_archived,
+        expenses=expenses,
     )
+
+
+def expense_category(transaction: Transaction) -> tuple[str, str]:
+    """Identify standard, custom and uncategorized expenses without slug collisions."""
+    if not transaction.category_custom:
+        if not transaction.category:
+            return "uncategorized", "Uncategorized"
+        try:
+            standard = Category(transaction.category.upper())
+        except ValueError:
+            pass
+        else:
+            key = standard.value.lower()
+            label = (
+                "Accommodation"
+                if standard == Category.TRAVEL
+                else key.replace("_", " ").title()
+            )
+            return key, label
+
+    label = transaction.category_custom or transaction.category
+    return f"custom_{sha256(label.encode()).hexdigest()[:20]}", label
 
 
 def balance_amount(amount: Amount, currency: str) -> Decimal:

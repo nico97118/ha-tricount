@@ -1,26 +1,31 @@
 """Exercise native Home Assistant action targeting with multiple Tricount groups."""
 
 import logging
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 from homeassistant import loader
 from homeassistant.bootstrap import async_load_base_functionality
+from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.config_entries import ConfigEntries
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.recorder import async_initialize_recorder
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 from requests import Response
 from requests.exceptions import HTTPError
-from tricount import Credentials, Member, Tricount
+from tricount import Allocation, Amount, Credentials, Member, Transaction, Tricount
 
 from custom_components.tricount import api, config_flow, coordinator, services
 
 
 @pytest.fixture
-async def hass(tmp_path):
+async def hass(tmp_path, request):
     Path(tmp_path, "custom_components").symlink_to(
         Path(__file__).resolve().parents[1] / "custom_components"
     )
@@ -30,6 +35,14 @@ async def hass(tmp_path):
     hass.config_entries = ConfigEntries(hass, {})
     try:
         assert await async_load_base_functionality(hass)
+        if getattr(request, "param", False):
+            async_initialize_recorder(hass)
+            assert await async_setup_component(
+                hass,
+                "recorder",
+                {"recorder": {"auto_purge": False, "commit_interval": 1}},
+            )
+            await hass.async_start()
         assert await async_setup_component(hass, "tricount", {})
         yield hass
     finally:
@@ -243,3 +256,191 @@ class TestEntityActions:
         assert self.entity_id(1) == group_entity
         assert self.hass.states.get(participant) is None
         assert self.hass.states.get(group_entity).state == "active"
+
+    @pytest.mark.parametrize("hass", [True], indirect=True)
+    async def test_category_sensors_import_and_reconcile_recorder_history(self):
+        recorder = get_instance(self.hass)
+        group_entity = self.entity_id(1)
+        group = self.groups["tGroup1"]
+        today = dt_util.now().date()
+
+        def expense(amount, day, category="GROCERIES", custom=None):
+            return Transaction(
+                id=None,
+                uuid=f"{day}-{category}",
+                description="Test",
+                amount=Amount(amount, "EUR"),
+                membership_uuid_owner="member-1",
+                allocations=[Allocation("member-1", Amount(amount, "EUR"))],
+                date=day.isoformat(),
+                category=category,
+                category_custom=custom,
+            )
+
+        first = today - timedelta(days=3)
+        group.transactions = [expense("-12.00", first), expense("-5.00", today)]
+
+        async def options(sensor_types):
+            flow = await self.hass.config_entries.options.async_init(
+                self.entries[1].entry_id
+            )
+            await self.hass.config_entries.options.async_configure(
+                flow["flow_id"], {"sensor_types": sensor_types}
+            )
+            await self.hass.async_block_till_done()
+
+        async def refresh():
+            await self.hass.services.async_call(
+                "tricount", "update", target={"entity_id": group_entity}, blocking=True
+            )
+            await self.hass.async_block_till_done()
+            await recorder.async_block_till_done()
+
+        await refresh()
+        assert self.entries[1].runtime_data.expense_history is None
+        assert (
+            self.registry.async_get_entity_id(
+                "sensor", "tricount", f"{self.entries[1].entry_id}_groceries_expenses"
+            )
+            is None
+        )
+
+        await options(["balance", "expenses"])
+        await recorder.async_block_till_done()
+        grocery_sensor = self.entity_id(1, "groceries_expenses")
+        assert float(self.hass.states.get(grocery_sensor).state) == 17
+        assert self.hass.states.get(grocery_sensor).attributes["state_class"] == "total"
+        statistic = self.hass.states.get(grocery_sensor).attributes[
+            "history_statistic_id"
+        ]
+        assert (
+            self.registry.async_get_entity_id(
+                "sensor", "tricount", f"{self.entries[2].entry_id}_groceries_expenses"
+            )
+            is None
+        )
+
+        async def sums():
+            result = await recorder.async_add_executor_job(
+                statistics_during_period,
+                self.hass,
+                dt_util.start_of_local_day(first - timedelta(days=1)),
+                dt_util.start_of_local_day(today + timedelta(days=1)),
+                {statistic},
+                "day",
+                None,
+                {"sum", "change"},
+            )
+            return result[statistic]
+
+        initial = await sums()
+        assert [row["sum"] for row in initial] == [0, 12, 12, 12, 17]
+        assert [row["change"] for row in initial][1:] == [12, 0, 0, 5]
+        # A backdated correction and a new category must both be reflected.
+        group.transactions = [
+            expense("-7.00", first + timedelta(days=1)),
+            expense("-5.00", today),
+            expense("-3.00", first, "OTHER", "Electricity ⚡"),
+        ]
+        await refresh()
+        assert float(self.hass.states.get(grocery_sensor).state) == 12
+        assert [row["sum"] for row in await sums()] == [0, 0, 7, 7, 12]
+        custom = api.expense_category(group.transactions[-1])[0]
+        custom_sensor = self.entity_id(1, f"{custom}_expenses")
+        assert float(self.hass.states.get(custom_sensor).state) == 3
+
+        # Removing the last expense and reloading the configuration still
+        # keeps the category at zero and replaces its previous history.
+        group.transactions = []
+        await self.hass.config_entries.async_reload(self.entries[1].entry_id)
+        await self.hass.async_block_till_done()
+        await recorder.async_block_till_done()
+        assert float(self.hass.states.get(grocery_sensor).state) == 0
+        assert float(self.hass.states.get(custom_sensor).state) == 0
+        assert [row["sum"] for row in await sums()] == [0, 0, 0, 0, 0]
+        await options(["balance"])
+        assert self.hass.states.get(grocery_sensor) is None
+        assert self.hass.states.get(custom_sensor) is None
+        assert self.hass.states.get(group_entity).state == "active"
+        # A subsequently backdated entry extends the previously imported range.
+        group.transactions = [expense("-9.00", first - timedelta(days=2))]
+        await options(["expenses"])
+        await recorder.async_block_till_done()
+        assert float(self.hass.states.get(grocery_sensor).state) == 9
+        assert [row["sum"] for row in await sums()] == [9, 9, 9, 9, 9]
+        assert self.hass.states.get(group_entity).state == "active"
+
+    async def test_expense_sensor_works_without_recorder(self):
+        self.groups["tGroup1"].transactions = [
+            Transaction(
+                id=None,
+                uuid="expense",
+                description="Test",
+                amount=Amount("-4.25", "EUR"),
+                membership_uuid_owner="member-1",
+                allocations=[Allocation("member-1", Amount("-4.25", "EUR"))],
+                date=dt_util.now().date().isoformat(),
+                category="TRANSPORT",
+            )
+        ]
+        flow = await self.hass.config_entries.options.async_init(
+            self.entries[1].entry_id
+        )
+        await self.hass.config_entries.options.async_configure(
+            flow["flow_id"], {"sensor_types": ["expenses"]}
+        )
+        await self.hass.async_block_till_done()
+        entity = self.entity_id(1, "transport_expenses")
+        assert float(self.hass.states.get(entity).state) == 4.25
+        assert self.hass.states.get(self.entity_id(1)).state == "active"
+
+    @pytest.mark.parametrize(
+        "sensor_types", [[], ["expenses"], ["balance", "expenses"]]
+    )
+    async def test_initial_setup_configures_optional_sensors(self, sensor_types):
+        assert self.entries[1].options == {"sensor_types": ["balance"]}
+        self.groups["tGroup3"] = Tricount(
+            id=3,
+            uuid="group-3",
+            title="Travel",
+            description="",
+            currency="EUR",
+            public_identifier_token="tGroup3",
+            members=[Member(3, "member-3", "Alice")],
+            transactions=[
+                Transaction(
+                    id=None,
+                    uuid="expense",
+                    description="Test",
+                    amount=Amount("-4.25", "EUR"),
+                    membership_uuid_owner="member-3",
+                    allocations=[Allocation("member-3", Amount("-4.25", "EUR"))],
+                    date=dt_util.now().date().isoformat(),
+                    category="TRANSPORT",
+                )
+            ],
+        )
+        flow = await self.hass.config_entries.flow.async_init(
+            "tricount", context={"source": "user"}
+        )
+        flow = await self.hass.config_entries.flow.async_configure(
+            flow["flow_id"], {"share_token": "https://tricount.com/tGroup3"}
+        )
+        flow = await self.hass.config_entries.flow.async_configure(
+            flow["flow_id"], {"payer": "member-3", "sensor_types": sensor_types}
+        )
+        self.entries[3] = entry = flow["result"]
+        await self.hass.async_block_till_done()
+
+        assert entry.options == {"sensor_types": sensor_types}
+        assert self.hass.states.get(self.entity_id(3)).state == "active"
+        balance = self.registry.async_get_entity_id(
+            "sensor", "tricount", f"{entry.entry_id}_member-3_balance"
+        )
+        expense = self.registry.async_get_entity_id(
+            "sensor", "tricount", f"{entry.entry_id}_transport_expenses"
+        )
+        assert (balance is not None) == ("balance" in sensor_types)
+        assert (expense is not None) == ("expenses" in sensor_types)
+        if expense is not None:
+            assert float(self.hass.states.get(expense).state) == 4.25

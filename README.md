@@ -5,7 +5,7 @@
 ![Repo Size](https://img.shields.io/github/repo-size/nico97118/ha-tricount)
 [![CI](https://github.com/nico97118/ha-tricount/actions/workflows/ci.yml/badge.svg)](https://github.com/nico97118/ha-tricount/actions/workflows/ci.yml)
 
-Custom integration for adding expenses to an existing Tricount from Home Assistant scripts and automations, and monitoring participant balances.
+Custom integration for adding expenses to an existing Tricount from Home Assistant scripts and automations, monitoring participant balances, and charting expenses by category.
 
 <!-- ha-marketplace:exclude-start -->
 
@@ -20,6 +20,7 @@ Custom integration for adding expenses to an existing Tricount from Home Assista
 - Add categorized expenses from Home Assistant actions, scripts, and automations.
 - Select the payer and beneficiaries, with equal splitting of the expense.
 - Create a group status sensor as the action target and monetary balance sensors for each participant automatically.
+- Optionally create cumulative expense sensors for standard and custom categories, with historical daily expenses imported into Home Assistant statistics.
 - Refresh balances hourly, after adding expenses, or on demand.
 - English and French interface translations, with English as the fallback language.
 
@@ -53,7 +54,7 @@ Requires Home Assistant 2026.10.0 or later.
 1. In **Settings > Devices & services > Add integration**, search for **Tricount**.
 2. In the Tricount app, open the group you want to connect, use its share or invite option, and copy its link (for example, `https://tricount.com/tABC123xyz`).
 3. Paste the link into the Home Assistant setup wizard. The wizard validates the link and displays the group name, currency, and participant count.
-4. Choose the default payer for expense actions. The integration creates the sensors and automatically sets up its API access credentials.
+4. Choose the default payer for expense actions and which optional sensors to create. Participant balances are selected by default, and expenses by category can be enabled for each group. The integration creates the selected sensors and automatically sets up its API access credentials.
 
 Repeat the setup for each group you want to connect. The sharing link grants access to the group's expenses, so keep it confidential.
 
@@ -61,7 +62,7 @@ Repeat the setup for each group you want to connect. The sharing link grants acc
 
 Open **Settings > Devices & services > Tricount**, then open the options for the group you want to configure.
 
-- **Sensors to create** — select which optional participant sensor types to maintain. Balance sensors are enabled by default. The group status sensor is always created and remains the target for actions.
+- **Sensors to create** — select participant balance sensors (enabled by default) and expenses by category (disabled by default). The group status sensor is always created and remains the target for actions.
 
 Participants are discovered automatically, including members added after setup.
 
@@ -140,6 +141,31 @@ By default, the integration creates a monetary `sensor` entity for every known p
 Balances are calculated from active expenses, income, and reimbursements. All sensors for a group are refreshed together every hour and after each expense added through Home Assistant. New participants are discovered automatically. If Tricount is unavailable, the sensors become unavailable until the next successful update.
 
 You can add these sensors to a Home Assistant dashboard or use their numeric states in templates and automations. For example, a balance sensor can trigger a notification when a participant's outstanding balance exceeds a threshold.
+
+### Expense categories and historical graphs
+
+Enable **Expenses by category** during initial setup or in the integration options. The integration creates monetary sensors in the group's currency for the categories found in the Tricount, including custom labels and uncategorized expenses. New categories are discovered automatically. Each sensor holds the cumulative total of active expenses in its category, and its value can decrease if a transaction is corrected, moved to another category, or removed. Reimbursements and income are excluded.
+
+When Home Assistant's Recorder is available, the integration also imports cumulative daily totals based on the original dates of the expenses, including dates before the integration was installed. Backdated changes update the corresponding historical statistics. The historical dates use the Home Assistant time zone at the first import. Expenses dated in the future or missing a valid date contribute to the current sensor total and appear in historical statistics only when their date is valid and reached.
+
+For the full imported history, use the `history_statistic_id` attribute of each category sensor in the native [Statistics Graph card](https://www.home-assistant.io/dashboards/statistics-graph/). You can find this attribute under **Developer tools > States**, or select the imported statistics by their group and category name in the card editor. Replace the example statistic IDs below with your own.
+
+```yaml
+type: statistics-graph
+title: Monthly expenses by category
+chart_type: bar-stack
+period: month
+days_to_show: 180
+stat_types:
+  - change
+entities:
+  - entity: tricount:example_entry_expenses_groceries
+    name: Groceries
+  - entity: tricount:example_entry_expenses_transport
+    name: Transport
+```
+
+For a stacked cumulative view, use `chart_type: line-stack` and `stat_types: [sum]`. Mini-graph-card can display the category sensors themselves from the time they were created in Home Assistant. The imported statistics remain in Recorder when the expense sensor option is disabled and resume synchronization when the option is enabled again.
 
 ## Troubleshooting
 

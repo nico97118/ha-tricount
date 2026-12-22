@@ -3,7 +3,7 @@
 import os
 import re
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -92,6 +92,7 @@ def test_live_expense_cycle(category, expected_category, expected_custom):
         before = api.fetch_balances(credentials, token)
 
     description = f"{EXPENSE_PREFIX}{uuid4().hex}"
+    expense_date = datetime.now(UTC) - timedelta(days=2)
     transaction_id = None
     try:
         with api_step("create a categorized expense"):
@@ -102,7 +103,7 @@ def test_live_expense_cycle(category, expected_category, expected_custom):
                 Decimal("1.00"),
                 payer.uuid,
                 [payer.uuid, beneficiary.uuid],
-                datetime.now(UTC),
+                expense_date,
                 category,
             )
             returned_id = result["transaction_id"]
@@ -122,8 +123,21 @@ def test_live_expense_cycle(category, expected_category, expected_custom):
             assert Decimal(transaction.amount.value) == Decimal("-1.00")
             assert transaction.category == expected_category
             assert transaction.category_custom == expected_custom
+            assert (
+                datetime.fromisoformat(transaction.date).date() == expense_date.date()
+            )
 
             after = api.fetch_balances(credentials, token)
+            category_id, label = api.expense_category(transaction)
+            initial_category = before.expenses.get(
+                category_id, api.CategoryExpenses(label)
+            )
+            updated_category = after.expenses[category_id]
+            assert updated_category.total == initial_category.total + Decimal("1.00")
+            assert updated_category.daily[expense_date.date()] == (
+                initial_category.daily.get(expense_date.date(), Decimal(0))
+                + Decimal("1.00")
+            )
             assert after.participants[payer.uuid].amount == (
                 before.participants[payer.uuid].amount + Decimal("0.50")
             )
