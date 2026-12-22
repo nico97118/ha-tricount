@@ -1,5 +1,7 @@
 # Tricount for Home Assistant
 
+<img src="custom_components/tricount/brand/icon@2x.png" alt="Tricount integration icon" width="112">
+
 [![License](https://img.shields.io/github/license/nico97118/ha-tricount)](LICENSE)
 [![Latest Release](https://img.shields.io/github/v/release/nico97118/ha-tricount?include_prereleases)](https://github.com/nico97118/ha-tricount/releases/latest)
 ![Repo Size](https://img.shields.io/github/repo-size/nico97118/ha-tricount)
@@ -218,3 +220,5 @@ See the [contribution guide](CONTRIBUTING.md) for development and releases, and 
 ## License
 
 This project is licensed under the [GNU General Public License version 3](LICENSE) (GPL-3.0-only).
+
+The Tricount mark in the integration icon is sourced from the [official Tricount media kit](https://press.bunq.com/assets/236174/).

@@ -82,8 +82,6 @@ jobs:
         with:
           category: integration
           comment: false
-          # Brand images are optional for custom repository installation.
-          ignore: brands
 
   hassfest:
     name: Hassfest validation
